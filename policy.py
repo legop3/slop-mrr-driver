@@ -4,16 +4,14 @@ import math
 ACTIONS = ("forward", "reverse", "left", "right", "arc_left", "arc_right", "stop", "dock", "done")
 SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["action", "confidence", "clear", "observation", "reason", "landmark", "speed_fraction", "duration_seconds", "nickname"],
+    "required": ["action", "clear", "observation", "reason", "pace", "step", "nickname"],
     "properties": {
         "action": {"type": "string", "enum": list(ACTIONS)},
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "clear": {"type": "boolean"},
         "observation": {"type": "string", "maxLength": 240},
         "reason": {"type": "string", "maxLength": 240},
-        "landmark": {"type": "string", "maxLength": 100},
-        "speed_fraction": {"type": "number", "minimum": 0, "maximum": 1},
-        "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": 2},
+        "pace": {"type": "string", "enum": ["slow", "normal", "fast"]},
+        "step": {"type": "string", "enum": ["short", "normal", "long"]},
         "nickname": {"type": "string", "maxLength": 32, "description": "Empty to keep your current name; otherwise your new self-chosen nickname."},
     },
 }
@@ -22,7 +20,7 @@ LIGHTS = ("lightBumpLeftSignal", "lightBumpFrontLeftSignal", "lightBumpCenterLef
           "lightBumpCenterRightSignal", "lightBumpFrontRightSignal", "lightBumpRightSignal")
 
 def validate(d):
-    if not isinstance(d, dict) or not {"action","confidence","clear","observation","reason","landmark"} <= set(d) or set(d)-set(SCHEMA["properties"]):
+    if not isinstance(d, dict) or not {"action","confidence","clear","observation","reason","landmark"} <= set(d) or set(d)-{"action","confidence","clear","observation","reason","landmark","speed_fraction","duration_seconds","nickname"}:
         raise ValueError("Invalid decision fields")
     if d["action"] not in ACTIONS or type(d["clear"]) is not bool:
         raise ValueError("Invalid action or clearance")
@@ -37,6 +35,35 @@ def validate(d):
     for k,lo,hi in (("speed_fraction",0,1),("duration_seconds",.1,2)):
         if k in d and (type(d[k]) not in (int,float) or not math.isfinite(d[k]) or not lo<=d[k]<=hi): raise ValueError("Invalid "+k)
     return d
+
+def normalize_decision(raw):
+    """Normalize model decisions; keep explicit action and path clearance mandatory."""
+    if not isinstance(raw,dict) or raw.get("action") not in ACTIONS or type(raw.get("clear")) is not bool:
+        raise ValueError("Model must provide a recognized action and explicit boolean clearance")
+    notes=[]
+    def numeric(k,default,lo,hi):
+        v=raw.get(k)
+        if isinstance(v,str):
+            try: v=float(v)
+            except ValueError: v=None
+        if type(v) not in (int,float) or not math.isfinite(v):
+            if k in raw: notes.append(k+" invalid; using bounded default")
+            return default
+        n=max(lo,min(hi,v))
+        if n!=v: notes.append(k+" bounded to "+str(n))
+        return n
+    pace={"slow":.25,"normal":.55,"fast":1.0}
+    step={"short":.35,"normal":.8,"long":1.6}
+    speed=pace.get(raw["pace"]) if isinstance(raw.get("pace"),str) else None
+    duration=step.get(raw["step"]) if isinstance(raw.get("step"),str) else None
+    def text(k,n):
+        return raw[k].strip()[:n] if isinstance(raw.get(k),str) else ""
+    d={"action":raw["action"],"clear":raw["clear"],"confidence":numeric("confidence",.5,0,1),
+       "observation":text("observation",240),"reason":text("reason",240),"landmark":text("landmark",100),
+       "nickname":text("nickname",32),"speed_fraction":numeric("speed_fraction",.25,0,1) if speed is None else speed,
+       "duration_seconds":numeric("duration_seconds",.35,.1,2) if duration is None else duration}
+    if not d["clear"] or d["action"] in ("stop","dock","done"): d["speed_fraction"]=0
+    return validate(d),notes
 
 def hazard(sensors, state, *legacy):
     state=state or {}

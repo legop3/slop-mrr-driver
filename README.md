@@ -47,3 +47,7 @@ CI compiles and imports the app, runs pure policy tests and builds the image. Ha
 - https://github.com/legop3/MultiRoombaRover/blob/main/webui/src/controls/commandPipeline.js
 - https://github.com/legop3/MultiRoombaRover/blob/main/server/src/services/sessionService/index.js
 - https://github.com/legop3/MultiRoombaRover/blob/main/docs/rover-protocol.md
+
+## Live inference diagnostics
+
+The Drive page shows the current streamed model response, actual inference input image, time to first output, prompt and generation durations, generation speed, VRAM allocation, accepted/rejected decisions and the actual command result. Movement uses categorical pace and step values rather than requiring the model to generate precise numeric durations. Legacy numeric responses are bounded and annotated. Invalid actions or missing explicit clearance never produce motion. Model context prioritizes navigation telemetry, recent outcomes and compact session/chat information. Inference images are reduced to 384×288 or smaller; the full live camera remains unchanged. Physical latency and navigation quality still require measurement on the target GPU.
