@@ -12,6 +12,7 @@ SCHEMA = {
         "observation": {"type": "string", "maxLength": 240},
         "reason": {"type": "string", "maxLength": 240},
         "landmark": {"type": "string", "maxLength": 100},
+        "nickname": {"type": "string", "maxLength": 32, "description": "Empty to keep your current name; otherwise your new self-chosen nickname."},
     },
 }
 CLIFFS = ("cliffLeft", "cliffFrontLeft", "cliffFrontRight", "cliffRight")
@@ -19,7 +20,7 @@ LIGHTS = ("lightBumpLeftSignal", "lightBumpFrontLeftSignal", "lightBumpCenterLef
           "lightBumpCenterRightSignal", "lightBumpFrontRightSignal", "lightBumpRightSignal")
 
 def validate(d):
-    if not isinstance(d, dict) or set(d) != set(SCHEMA["required"]):
+    if not isinstance(d, dict) or not set(SCHEMA["required"]) <= set(d) or set(d)-set(SCHEMA["properties"]):
         raise ValueError("Invalid decision fields")
     if d["action"] not in ACTIONS or type(d["clear"]) is not bool:
         raise ValueError("Invalid action or clearance")
@@ -29,6 +30,8 @@ def validate(d):
     for k, n in (("observation", 240), ("reason", 240), ("landmark", 100)):
         if not isinstance(d[k], str) or len(d[k]) > n:
             raise ValueError("Invalid " + k)
+    if "nickname" in d and (not isinstance(d["nickname"],str) or len(d["nickname"])>32):
+        raise ValueError("Invalid nickname field")
     return d
 
 def hazard(sensors, state, require_cliff=True, require_bump=True, light_limit=900):

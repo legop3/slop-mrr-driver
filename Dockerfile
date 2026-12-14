@@ -1,4 +1,6 @@
 FROM ollama/ollama:latest
+LABEL org.opencontainers.image.source="https://github.com/legop3/slop-mrr-driver" \
+      org.opencontainers.image.description="Standalone local vision-driven MRR client"
 USER root
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates libgomp1 && rm -rf /var/lib/apt/lists/* \
