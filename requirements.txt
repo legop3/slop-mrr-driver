@@ -1,0 +1,5 @@
+aiohttp==3.12.15
+python-socketio[asyncio_client]==5.13.0
+jsonpatch==1.33
+aiortc==1.14.0
+Pillow==11.3.0
