@@ -4,7 +4,7 @@ import math
 ACTIONS = ("forward", "reverse", "left", "right", "arc_left", "arc_right", "stop", "done")
 SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["action", "confidence", "clear", "observation", "reason", "landmark"],
+    "required": ["action", "confidence", "clear", "observation", "reason", "landmark", "speed_fraction", "duration_seconds", "nickname"],
     "properties": {
         "action": {"type": "string", "enum": list(ACTIONS)},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
@@ -22,7 +22,7 @@ LIGHTS = ("lightBumpLeftSignal", "lightBumpFrontLeftSignal", "lightBumpCenterLef
           "lightBumpCenterRightSignal", "lightBumpFrontRightSignal", "lightBumpRightSignal")
 
 def validate(d):
-    if not isinstance(d, dict) or not set(SCHEMA["required"]) <= set(d) or set(d)-set(SCHEMA["properties"]):
+    if not isinstance(d, dict) or not {"action","confidence","clear","observation","reason","landmark"} <= set(d) or set(d)-set(SCHEMA["properties"]):
         raise ValueError("Invalid decision fields")
     if d["action"] not in ACTIONS or type(d["clear"]) is not bool:
         raise ValueError("Invalid action or clearance")
