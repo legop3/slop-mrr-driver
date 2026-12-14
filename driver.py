@@ -31,6 +31,36 @@ def now():
     return time.monotonic()
 def compact(x, maxlen=12000):
     return json.dumps(x, ensure_ascii=False, default=str)[:maxlen]
+def slim(value, depth=0):
+    """Keep structured context valid and bounded rather than cutting JSON mid-field."""
+    if depth>5: return None
+    if isinstance(value,dict):
+        return {str(k)[:80]:slim(v,depth+1) for k,v in list(value.items())[:32]}
+    if isinstance(value,list):
+        return [slim(v,depth+1) for v in value[:12]]
+    if isinstance(value,str): return value[:300]
+    return value
+def bounded_context(required, optional, budget=7800):
+    out=dict(required)
+    for name,value in optional.items():
+        value=slim(value)
+        trial={**out,name:value}
+        if len(json.dumps(trial,ensure_ascii=False))<=budget:
+            out=trial
+        elif isinstance(value,list):
+            subset=[]
+            for item in reversed(value):
+                candidate=[item]+subset
+                if len(json.dumps({**out,name:candidate},ensure_ascii=False))>budget: break
+                subset=candidate
+            if subset: out[name]=subset
+        elif isinstance(value,dict):
+            subset={}
+            for key,item in value.items():
+                candidate={**subset,key:item}
+                if len(json.dumps({**out,name:candidate},ensure_ascii=False))<=budget: subset=candidate
+            if subset: out[name]=subset
+    return out
 def jpeg(data):
     with Image.open(io.BytesIO(data)) as im:
         im.thumbnail((640,480))
@@ -59,6 +89,7 @@ class Driver:
         self.sensors={}
         self.roverstate=None
         self.sensor_at=0
+        self.sensor_ts=None
         self.frame=None
         self.frame_at=0
         self.frame_seq=0
@@ -128,6 +159,7 @@ class Driver:
             self.target=None
             self.frame=None
             self.sensors={}
+            self.sensor_ts=None
             self.last_motion=[0,0]
             self.phase="disconnected"
             if self.camera_task: self.camera_task.cancel()
@@ -157,6 +189,11 @@ class Driver:
         @s.on("sensorFrame")
         async def sensors(data):
             if not self.target or str(data.get("roverId"))!=self.target: return
+            raw=data.get("frame") or {}
+            ts=raw.get("ts") if isinstance(raw,dict) else None
+            if isinstance(ts,(int,float)):
+                if self.sensor_ts is not None and ts<=self.sensor_ts: return
+                self.sensor_ts=ts
             self.sensors=data.get("sensors") or {}
             self.sensor_at=now()
             p=integrate(self.pose,self.sensors)
@@ -288,7 +325,7 @@ class Driver:
         self.run_id=uuid.uuid4().hex
         self.pose=[0,0,0]; self.trace=[]; self.odom=False
         self.history.clear(); self.decision=None
-        self.sensors={}; self.sensor_at=0; self.roverstate=None
+        self.sensors={}; self.sensor_at=0; self.sensor_ts=None; self.roverstate=None
         self.frame=None; self.frame_at=0; self.frame_ts=0
         self.camera_task=asyncio.create_task(self.camera(rid))
         self.phase="assigned / waiting"
@@ -375,14 +412,20 @@ class Driver:
         s=self.session or {}
         r=self.entry()
         # Send relevant public fields, not identity credentials, admin tokens or arbitrary HTML.
-        return {"operator_goal":self.goal,"rover":{k:r.get(k) for k in ("id","name","turn","permissions","peripherals","maxWheelSpeed")},
-          "session":{k:s.get(k) for k in ("mode","assignment","globalObjective","adminReason","lift","neato","homeAssistantActivities","ptzCamera")},
-          "other_rovers":[{k:r.get(k) for k in ("id","name","roverState")} for r in s.get("roster",[])][:12],
-          "chat":[{"nickname":str(m.get("nickname",""))[:80],"text":str(m.get("text",""))[:220]} for m in list(self.chat)[-10:] if isinstance(m,dict)],
-          "sensors":self.sensors,"rover_state":self.roverstate if self.roverstate is not None else r.get("roverState"),
+        # Prioritize sensor data and action feedback over optional session fields.
+        # Preserve valid JSON and complete observations within a small GPU context.
+        state=self.roverstate if self.roverstate is not None else r.get("roverState")
+        required={"operator_goal":self.goal,"sensors":slim(self.sensors),"rover_state":slim(state),
           "relative_odometry_mm_deg":self.pose if self.odom else None,
-          "recent_outcomes":list(self.history)[-5:],
-          "past_landmarks_unverified": [{k:m.get(k) for k in ("landmark","observation","action","result")} for m in self.memory()[-4:]]}
+          "recent_outcomes":slim(list(self.history)[-4:]),
+          "rover":slim({k:r.get(k) for k in ("id","name","turn","permissions","maxWheelSpeed")})}
+        optional={
+          "session":{k:s.get(k) for k in ("mode","assignment","globalObjective","adminReason","lift","neato","homeAssistantActivities","ptzCamera")},
+          "chat":[{"nickname":str(m.get("nickname",""))[:60],"text":str(m.get("text",""))[:160]} for m in list(self.chat)[-10:] if isinstance(m,dict)],
+          "past_landmarks_unverified": [{k:m.get(k) for k in ("landmark","observation","action","result")} for m in self.memory()[-4:]],
+          "other_rovers":[{k:r.get(k) for k in ("id","name","roverState")} for r in s.get("roster",[])][:12],
+          "peripherals":r.get("peripherals")}
+        return bounded_context(required,optional)
     async def infer(self,frame):
         self.phase="planning"
         ctx=self.context()
@@ -390,7 +433,7 @@ class Driver:
         started=now()
         payload={"model":self.model,"stream":False,"format":SCHEMA,"keep_alive":"15m",
           "options":{"num_ctx":self.ctx,"temperature":0.15,"num_predict":220},
-          "messages":[{"role":"system","content":SYSTEM},{"role":"user","content":compact(ctx,8500),
+          "messages":[{"role":"system","content":SYSTEM},{"role":"user","content":json.dumps(ctx,ensure_ascii=False),
           "images":[base64.b64encode(frame).decode()]}]}
         async with self.http.post(self.ollama+"/api/chat",json=payload,timeout=aiohttp.ClientTimeout(total=60)) as res:
             res.raise_for_status()
@@ -400,7 +443,14 @@ class Driver:
         return validate(json.loads(answer["message"]["content"]))
 
     async def execute(self,d,epoch):
-        l,r,duration=motion(d,self.speed)
+        # Lower speed near reflective obstacles or when the visual confidence is marginal.
+        # Signals are relative intensity, never distance.
+        from policy import LIGHTS
+        values=[self.sensors[k] for k in LIGHTS if type(self.sensors.get(k)) in (int,float)]
+        peak=max(values,default=0)
+        scale=max(.35,1-.65*peak/max(1,int(env("LIGHT_BUMP_LIMIT","900"))))
+        speed=max(15,int(self.speed*min(scale,max(.45,d["confidence"]))))
+        l,r,duration=motion(d,speed)
         limit=self.entry().get("maxWheelSpeed")
         if type(limit) in (int,float) and limit>0:
             l=int(max(-limit,min(limit,l))); r=int(max(-limit,min(limit,r)))
