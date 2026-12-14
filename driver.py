@@ -57,7 +57,7 @@ class Driver:
         self.history=collections.deque(maxlen=12)
         self.target=None
         self.sensors={}
-        self.roverstate={}
+        self.roverstate=None
         self.sensor_at=0
         self.frame=None
         self.frame_at=0
@@ -75,6 +75,8 @@ class Driver:
         self.inference_ms=None
         self.last_prompt=None
         self.last_motion=[0,0]
+        self.pending_motion={}
+        self.command_seq=0
         self.pose=[0,0,0]
         self.trace=[]
         self.odom=False
@@ -91,6 +93,8 @@ class Driver:
         self.db.commit()
         row=self.db.execute("SELECT value FROM config WHERE key='identity'").fetchone()
         self.identity=row[0] if row else uuid.uuid4().hex
+        # MRR cookie identity requires cu_ followed by 32 hex digits.
+        self.cookie=env("MRR_COOKIE_USER_ID") or "cu_"+self.identity
         self.db.execute("INSERT OR REPLACE INTO config VALUES ('identity',?)",(self.identity,))
         self.db.commit()
         self.bind()
@@ -120,6 +124,7 @@ class Driver:
             self.session=None
             self.rev=None
             self.roster=[]
+            self.pending_motion.clear()
             self.target=None
             self.frame=None
             self.sensors={}
@@ -210,7 +215,7 @@ class Driver:
         if not self.permitted(): return "Waiting for MRR control permission"
         if now()-self.sensor_at>1.25 or not self.sensors: return "Telemetry stale"
         if self.frame is None or now()-self.frame_at>1.5: return "Camera stale"
-        state=self.roverstate or self.entry().get("roverState") or {}
+        state=self.roverstate if self.roverstate is not None else (self.entry().get("roverState") or {})
         return hazard(self.sensors,state,flag("REQUIRE_CLIFF"),flag("REQUIRE_BUMP"),int(env("LIGHT_BUMP_LIMIT","900")))
 
     async def ack(self,event,payload):
@@ -226,7 +231,7 @@ class Driver:
         self.rev=None
         await self.sio.connect(self.url,transports=["websocket","polling"],wait_timeout=10,auth={
             "nickname":env("MRR_NICKNAME","SlopDriver"),"identitySurface":"driver","role":"user",
-            "operatingMode":"rover","fingerprintId":self.identity,"cookieUserId":env("MRR_COOKIE_USER_ID"),
+            "operatingMode":"rover","cookieUserId":self.cookie,
             "adminSessionToken":env("MRR_ADMIN_TOKEN") or None,"overseerEnabled":False})
         await self.ack("nickname:set",{"nickname":env("MRR_NICKNAME","SlopDriver")})
         await self.sio.emit("session:resync")
@@ -236,10 +241,24 @@ class Driver:
                 raise RuntimeError("Motion gate closed")
             if not self.target or not self.sio.connected: return
             # Volatile in intent: never buffer a command during reconnect; no automatic reconnect.
-            await self.sio.emit("command",{"roverId":self.target,"type":"drive","data":{"driveDirect":{"left":l,"right":r}}})
+            self.command_seq+=1
+            seq=self.command_seq
+            command_epoch=self.epoch
+            if l or r: self.pending_motion[seq]=now()
+            async def acknowledged(reply=None):
+                self.pending_motion.pop(seq,None)
+                if (l or r) and command_epoch==self.epoch and self.armed and (
+                    not isinstance(reply,dict) or reply.get("error") or not reply.get("id")):
+                    await self.stop("MRR rejected drive command: "+str(reply)[:120])
+            try:
+                await self.sio.emit("command",{"roverId":self.target,"type":"drive","data":{"driveDirect":{"left":l,"right":r}}},callback=acknowledged if (l or r) else None)
+            except Exception:
+                self.pending_motion.pop(seq,None)
+                raise
             self.last_motion=[l,r]
     async def stop(self,reason="Operator stop"):
         self.epoch+=1
+        self.pending_motion.clear()
         self.armed=self.observe=False
         self.block=reason
         self.phase="stopped"
@@ -269,7 +288,7 @@ class Driver:
         self.run_id=uuid.uuid4().hex
         self.pose=[0,0,0]; self.trace=[]; self.odom=False
         self.history.clear(); self.decision=None
-        self.sensors={}; self.sensor_at=0; self.roverstate={}
+        self.sensors={}; self.sensor_at=0; self.roverstate=None
         self.frame=None; self.frame_at=0; self.frame_ts=0
         self.camera_task=asyncio.create_task(self.camera(rid))
         self.phase="assigned / waiting"
@@ -360,7 +379,7 @@ class Driver:
           "session":{k:s.get(k) for k in ("mode","assignment","globalObjective","adminReason","lift","neato","homeAssistantActivities","ptzCamera")},
           "other_rovers":[{k:r.get(k) for k in ("id","name","roverState")} for r in s.get("roster",[])][:12],
           "chat":[{"nickname":str(m.get("nickname",""))[:80],"text":str(m.get("text",""))[:220]} for m in list(self.chat)[-10:] if isinstance(m,dict)],
-          "sensors":self.sensors,"rover_state":self.roverstate or r.get("roverState"),
+          "sensors":self.sensors,"rover_state":self.roverstate if self.roverstate is not None else r.get("roverState"),
           "relative_odometry_mm_deg":self.pose if self.odom else None,
           "recent_outcomes":list(self.history)[-5:],
           "past_landmarks_unverified": [{k:m.get(k) for k in ("landmark","observation","action","result")} for m in self.memory()[-4:]]}
@@ -442,6 +461,8 @@ class Driver:
                 self.event("decision",**record)
                 if len(self.history)>=3 and all("Little odometry" in x["result"] for x in list(self.history)[-3:]):
                     await self.stop("Repeated lack of progress")
+                if self.armed and len(self.history)>=4 and all(x["result"].startswith("No movement") for x in list(self.history)[-4:]):
+                    await self.stop("Repeated uncertainty; operator review required")
                 if self.armed or self.observe: self.phase="observing"
                 await asyncio.sleep(.5 if self.armed else 2)
             except asyncio.CancelledError: raise
@@ -452,8 +473,11 @@ class Driver:
     async def watchdog(self):
         while True:
             await asyncio.sleep(.05)
-            if self.armed and (reason:=self.safety()):
-                await self.stop(reason)
+            if self.armed:
+                if any(now()-t>1.0 for t in self.pending_motion.values()):
+                    await self.stop("MRR drive command acknowledgement timed out")
+                elif (reason:=self.safety()):
+                    await self.stop(reason)
 
     def status(self):
         s=self.session or {}
@@ -463,7 +487,7 @@ class Driver:
           "sensor_age":round(now()-self.sensor_at,2) if self.sensor_at else None,"model":self.model,"model_status":self.model_status,
           "inference_ms":self.inference_ms,"decision":self.decision,"motion":self.last_motion,
           "pose":self.pose if self.odom else None,"trace":self.trace,"sensors":self.sensors,
-          "rover_state":self.roverstate or self.entry().get("roverState"),"roster":s.get("roster",self.roster),
+          "rover_state":self.roverstate if self.roverstate is not None else self.entry().get("roverState"),"roster":s.get("roster",self.roster),
           "session":{k:v for k,v in s.items() if k not in ("identity","verification","moderation","driverAd","speakerSourceChannels")},
           "revision":self.rev,"chat":list(self.chat),"events":list(self.events)[-60:],"prompt":self.last_prompt,
           "memory":self.memory(),"coverage":{"cliff_required":flag("REQUIRE_CLIFF"),"bump_required":flag("REQUIRE_BUMP")}}
@@ -531,6 +555,7 @@ async def action(req):
                 if not d.target: raise ValueError("Select a rover first")
                 await d.stop("New goal")
                 d.goal=goal
+                d.history.clear()
                 if op=="arm" and (reason:=d.safety()): raise ValueError(reason)
                 d.armed=op=="arm"; d.observe=op=="observe"; d.block=""
                 d.event("goal",goal=goal,mode=op)
