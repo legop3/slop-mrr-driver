@@ -1,7 +1,7 @@
 """Pure, testable motion policy. No model output ever becomes a raw command."""
 import math
 
-ACTIONS = ("forward", "reverse", "left", "right", "arc_left", "arc_right", "stop", "done")
+ACTIONS = ("forward", "reverse", "left", "right", "arc_left", "arc_right", "stop", "dock", "done")
 SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["action", "confidence", "clear", "observation", "reason", "landmark", "speed_fraction", "duration_seconds", "nickname"],
@@ -56,7 +56,7 @@ def motion(d, speed):
     validate(d)
     v=round(max(0,min(500,int(speed)))*d.get("speed_fraction",.5))
     t=d.get("duration_seconds",.8)
-    if not d["clear"] or d["action"] in ("stop","done") or not v: return 0,0,0
+    if not d["clear"] or d["action"] in ("stop","dock","done") or not v: return 0,0,0
     return {"forward":(v,v,t),"reverse":(-v,-v,min(t,.6)),
             "left":(-v,v,t),"right":(v,-v,t),
             "arc_left":(v//3,v,t),"arc_right":(v,v//3,t)}[d["action"]]

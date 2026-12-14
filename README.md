@@ -12,13 +12,13 @@ Save the repository's [compose.yaml](https://github.com/legop3/slop-mrr-driver/b
 docker compose up -d
 ```
 
-Open http://localhost:8088. Enter your MRR URL in Settings, save, choose a vision model (Qwen3-VL 4B is preselected), click Download selected model, watch progress, and optionally run the vision smoke test. Connect to MRR and select a rover. No .env file, no separate model service, no model-pull command, no local build. Settings, model files and memory survive restarts in the named volume.
+Open http://localhost:8088. Enter your MRR URL in Settings, save, choose a vision model (Qwen3-VL 4B is preselected), click Download & use, watch progress, and optionally run the vision smoke test. The driver automatically adopts the assigned rover or chooses an available one. No .env file, no separate model service, no model-pull command, no local build. Settings, model files and memory survive restarts in the named volume.
 
 The image includes Ollama and the driver, with a supervisor and internal-only model API. GHCR is published after automated tests and a CPU container startup smoke test. For updates use `docker compose pull && docker compose up -d`. For logs use `docker compose logs -f`.
 
 The dashboard is loopback-only by default; use an SSH tunnel for remote access. You can configure an optional dashboard password in Settings (username driver); use TLS if reverse proxying. Never publicly expose the dashboard. The local model test uses a real image and reports elapsed time and Ollama's loaded-model VRAM usage; it is not a navigation benchmark. If the 4B model offloads onto CPU, choose/download the 2B model or reduce context length in Settings.
 
-Connect to MRR, choose a rover, enter a goal, then Observe only. Check model observations against the image. Arm only in a flat enclosed supervised area after verifying physical stop and rover-side deadman behavior. STOP / Escape disarms; no autonomous resume on reconnect.
+Connect to MRR, let the AI select a rover, then optionally enter a goal and start driving or observe only. Docked/passive rovers are automatically undocked via MRR's native command. Check model observations against the image. Arm only in a flat enclosed supervised area after verifying physical stop and rover-side deadman behavior. STOP / Escape disarms; no autonomous resume on reconnect.
 
 The AI owns its nickname: it can propose a new name on any navigation decision, and periodically considers changing it while connected and idle. Changes use MRR's normal nickname event, preserve the same identity, are persisted after server acknowledgement, and appear in the timeline. A short anti-spam cooldown prevents rapid renaming.
 
@@ -33,7 +33,7 @@ The AI owns its nickname: it can propose a new name on any navigation decision, 
 
 ## Driving behavior
 
-The default speed limit is the rover-advertised maximum (MRR protocol maximum 500 mm/s). The model selects speed and duration per action. Bumper contacts, battery state, proximity signals and missing optional sensors do not latch autonomy off. MRR permissions, explicit rover movement locks, reported cliff/wheel drop/overcurrent, and stale camera or telemetry still prevent motion. The client cannot guarantee a stop across a network partition or process crash; rover-side deadman behavior remains essential. The AI can choose short reverse motions only when it has evidence of a clear rear path. No autonomous docking yet.
+The default speed limit is the rover-advertised maximum (MRR protocol maximum 500 mm/s). The model selects speed and duration per action. Bumper contacts, battery state, proximity signals and missing optional sensors do not latch autonomy off. MRR permissions, explicit rover movement locks, reported cliff/wheel drop/overcurrent, and stale camera or telemetry still prevent motion. The client cannot guarantee a stop across a network partition or process crash; rover-side deadman behavior remains essential. The AI can choose short reverse motions only when it has evidence of a clear rear path. Native undock/resume and auto-dock use the normal MRR command event, with state-based completion and error reporting. The model can request docking; critical battery prompts native docking or waiting on charge. Hardware sequencing remains in RoverD.
 
 ## Testing
 
