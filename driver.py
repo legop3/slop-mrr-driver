@@ -868,7 +868,7 @@ class Driver:
 
     def available_player_tools(self,social=False):
         tools=["wait","chat","rename"]
-        if self.observe: return ["wait"]
+        if self.observe: return ["drive","look","headlight","horn","chat","speak","dock","undock","rename","wait","done"]
         if social or not self.armed or not self.permitted(): return tools
         state=self.reported_state()
         battery=state.get("battery") or {}
@@ -905,11 +905,11 @@ class Driver:
           "last_actual_outcome":self.player_outcome,
           "session":{"mode":session.get("mode"),"objective":objective,"owns_control":self.permitted(),
                      "turn_deadline":turn.get("deadline"),"can_switch":session.get("canLeaveRover")}}
-        optional={"recent_chat":[{"name":str(v.get("nickname",""))[:40],"text":str(v.get("text",""))[:140]} for v in list(self.chat)[-8:] if isinstance(v,dict)],
+        optional={"recent_experiences":[{k:v.get(k) for k in ("action","args","intention","result","outcome")} for v in list(self.history)[-3:]],
+          "recent_chat":[{"name":str(v.get("nickname",""))[:40],"text":str(v.get("text",""))[:140]} for v in list(self.chat)[-8:] if isinstance(v,dict)],
           "memory":self.player.notes(5),
           "relative_odometry_mm_deg":self.pose if self.odom else None,
-          "other_rovers":[{"id":v.get("id"),"name":v.get("name"),"docked":(v.get("roverState") or {}).get("docked")} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6],
-          "recent_experiences":[{k:v.get(k) for k in ("action","args","intention","result","outcome")} for v in list(self.history)[-3:]]}
+          "other_rovers":[{"id":v.get("id"),"name":v.get("name"),"docked":(v.get("roverState") or {}).get("docked")} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6]}
         return bounded_context(required,optional,budget=4000)
 
     def ai_status(self):
@@ -930,7 +930,8 @@ class Driver:
             allowed=allowed or self.available_player_tools()
             self.player_allowed=list(allowed)
             ctx=self.context()
-            views=self.visual.choose(self.frame_at,frame,self.pose if self.odom else None) if frame else []
+            captured_at=self.frame_at
+            views=self.visual.choose(captured_at,frame,self.pose if self.odom else None) if frame else []
             def prepare_images():
                 images=[]; panels=[]
                 for stamp,data,pose in views:
@@ -952,7 +953,7 @@ class Driver:
             self.ai_frame_seq+=1
             self.ai["image_size"]=dimensions
             self.ai["image_count"]=len(images)
-            ctx["camera_views"]=[{"age_seconds":round(max(0,self.frame_at-v[0]),1),"relative_pose":v[2]} for v in views]
+            ctx["camera_views"]=[{"age_seconds":round(max(0,captured_at-v[0]),1),"relative_pose":v[2]} for v in views]
             ctx["available_tools"]={k:TOOLS[k] for k in allowed}
             self.last_prompt=ctx
             context_text=json.dumps(ctx,ensure_ascii=False,separators=(",",":"))
@@ -1069,13 +1070,14 @@ class Driver:
             await self.player_command("headlight",{"headlight":{"action":args["state"]}},epoch)
             return "Headlight "+args["state"]+" requested"
         if a=="horn":
+            rid=self.target
             await self.player_command("horn",{"horn":{"action":"start"}},epoch)
             try: await asyncio.sleep(.3)
             finally:
                 # A stop is sent even if the player changes its mind.
-                if self.sio.connected and self.target:
+                if self.sio.connected and rid:
                     with contextlib.suppress(Exception):
-                        await self.ack("command",{"roverId":self.target,"type":"horn","data":{"horn":{"action":"stop"}}})
+                        await self.ack("command",{"roverId":rid,"type":"horn","data":{"horn":{"action":"stop"}}})
             return "Horn pulse requested"
         if a=="dock":
             return "Native auto-dock requested" if await self.docking_command("autoDock",epoch) else "Dock request rejected: "+self.dock_error
@@ -1155,7 +1157,7 @@ class Driver:
                 finally: self.inference_task=None
                 if epoch!=self.epoch or self.config["run_mode"]=="paused": continue
                 self.decision=d
-                self.player.remember(d)
+                if not self.observe: self.player.remember(d)
                 before=list(self.pose) if self.odom else None
                 bump_before=self.contact_seq
                 self.ai.update(stage="executing",result="Executing "+d["action"])
@@ -1176,7 +1178,7 @@ class Driver:
                     result="Action failed: "+(str(e) or type(e).__name__)
                 outcome=self.feedback(d,before,bump_before,result)
                 record={**d,"result":outcome["result"],"outcome":outcome,"goal":self.goal}
-                self.history.append(record)
+                if d["action"]!="switch_rover" or epoch==self.epoch: self.history.append(record)
                 self.ai.update(stage="complete",result=outcome["result"])
                 self.event("decision",**record)
                 if self.armed or self.observe or social: self.phase="Player observing"
