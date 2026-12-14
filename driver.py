@@ -143,6 +143,7 @@ class Driver:
         self.dock_error=""
         self.dock_hold=False
         self.state_at=0
+        self.joined_at=0
         self.db.execute("INSERT OR REPLACE INTO config VALUES ('identity',?)",(self.identity,))
         self.db.commit()
         self.bind()
@@ -274,7 +275,8 @@ class Driver:
             assignment=str((self.session.get("assignment") or {}).get("roverId") or "")
             if self.target:
                 # If MRR actually removed/reassigned the rover, release local media and adopt the new one.
-                if self.target==assignment or not assignment and any(str(r.get("id"))==self.target for r in self.session.get("roster",self.roster)): continue
+                if self.target==assignment: continue
+                if not assignment and now()-self.joined_at<5: continue
                 async with self.lock:
                     await self.release(notify=False)
             if self.last_rover_attempt and now()-self.last_rover_attempt<5: continue
@@ -478,7 +480,8 @@ class Driver:
             self.dock_operation={"type":kind,"id":None,"started":now(),"epoch":epoch,"rover":self.target}
             self.dock_error=""
             try:
-                reply=await self.ack("command",{"roverId":self.target,"type":kind,"data":payload})
+                reply=await asyncio.wait_for(self.ack("command",{"roverId":self.target,"type":kind,"data":payload}),timeout=2)
+                if epoch!=self.epoch or not self.armed or self.dock_operation is None: return False
                 if not reply.get("id"): raise RuntimeError("MRR did not acknowledge command")
                 self.dock_operation["id"]=str(reply["id"])
                 self.event("docking",operation=kind,command_id=reply["id"],status="accepted")
@@ -500,7 +503,7 @@ class Driver:
         op=self.dock_operation
         if op:
             result=self.dock_results.get(op["id"],{})
-            error=result.get("error") if result.get("status") not in (None,"ok","success") else None
+            error=(result.get("error") or str(result.get("status"))) if result.get("status") not in (None,"ok","success") else None
             reported=dock.get("error")
             if isinstance(reported,dict) and (phase!="undocking" or op["type"]!="undock"): error=error or reported.get("message")
             if error or (op["type"]=="undock" and now()-op["started"]>18):
@@ -574,6 +577,8 @@ class Driver:
         if u.scheme not in ("http","https") or not u.hostname: raise ValueError("Set the MRR server URL in Settings")
         self.session=None
         self.rev=None
+        self.last_rover_attempt=0
+        self.rover_denials.clear()
         await self.sio.connect(self.url,transports=["websocket","polling"],wait_timeout=10,auth={
             "nickname":self.config["nickname"],"identitySurface":"driver","role":"user",
             "operatingMode":"rover","cookieUserId":self.cookie,
@@ -602,6 +607,7 @@ class Driver:
                 raise
             self.last_motion=[l,r]
     async def stop(self,reason="Operator stop"):
+        cancel_docking=bool((self.dock_operation or {}).get("type")=="autoDock" or self.dock_view().get("phase")=="seeking")
         self.epoch+=1
         self.pending_motion.clear()
         self.armed=self.observe=False
@@ -611,6 +617,10 @@ class Driver:
         self.phase="stopped"
         try: await self.drive(0,0)
         except Exception as e: log.warning("Stop delivery failed: %s",e)
+        if cancel_docking and self.permitted():
+            try:
+                await self.ack("command",{"roverId":self.target,"type":"cancelDocking","data":{}})
+            except Exception as e: self.event("docking",operation="cancelDocking",status="rejected",error=str(e)[:200])
         self.event("stop",reason=reason)
     async def release(self,notify=True):
         await self.stop("Release")
@@ -625,6 +635,9 @@ class Driver:
         else: self.target=None
         self.frame=None
         self.sensors={}
+        self.roverstate=None
+        self.docking={}
+        self.dock_results.clear()
         self.media="off"
     async def join(self,rid,adopt=False):
         if not self.sio.connected: raise RuntimeError("Connect first")
@@ -634,6 +647,7 @@ class Driver:
             reply=await self.ack("session:requestControl",{"roverId":rid})
             if reply.get("success") is not True: raise RuntimeError("MRR did not grant rover request")
         self.target=rid
+        self.joined_at=now()
         self.run_id=uuid.uuid4().hex
         self.pose=[0,0,0]; self.trace=[]; self.odom=False
         self.history.clear(); self.decision=None
@@ -790,7 +804,12 @@ class Driver:
             if not (self.armed or self.observe): continue
             epoch=self.epoch
             if self.armed:
-                if not await self.prepare_drive(epoch): continue
+                try:
+                    if not await self.prepare_drive(epoch): continue
+                except asyncio.CancelledError: raise
+                except Exception as e:
+                    if epoch==self.epoch: await self.stop("Rover operation error: "+str(e)[:180])
+                    continue
                 reason=self.safety()
                 if reason:
                     self.phase="Waiting: "+reason; continue

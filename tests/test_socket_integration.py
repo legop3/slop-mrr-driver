@@ -11,6 +11,15 @@ from driver import Driver, bounded_context, now
 
 class SocketIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_client_session_and_snapshot(self):
+        await self.exercise_session(False,False)
+    async def test_auto_adopt_and_undock(self):
+        await self.exercise_session(True,True)
+    async def test_auto_request_docked_rover(self):
+        await self.exercise_session(True,False)
+    async def exercise_session(self,docked,autoassigned):
+        selection_task=None
+        requests=[]
+        state={"drivingMode":not docked,"docked":docked,"docking":False,"dockAssist":False,"dockingStatus":{"phase":"charging" if docked else "idle","movementLocked":docked}}
         tmp=tempfile.TemporaryDirectory()
         runner=None
         d=None
@@ -26,7 +35,7 @@ class SocketIntegration(unittest.IsolatedAsyncioTestCase):
         def session(sid):
             rid=assigned.get(sid)
             return {"role":"user","operatingMode":"rover","mode":"open","assignment":{"roverId":rid},
-                "roster":[{"id":"test","name":"Test rover","permissions":{"canControl":rid=="test"},"roverState":{"drivingMode":True}}],
+                "roster":[{"id":"test","name":"Test rover","permissions":{"canControl":rid=="test"},"roverState":dict(state),"docking":dict(state["dockingStatus"])}],
                 "globalObjective":"Test objective"}
         async def send_session(sid):
             revision[sid]=revision.get(sid,0)+1
@@ -34,6 +43,7 @@ class SocketIntegration(unittest.IsolatedAsyncioTestCase):
         @server.event
         async def connect(sid,environ,auth):
             self.assertRegex(auth["cookieUserId"],r"^cu_[a-f0-9]{32}$")
+            if autoassigned: assigned[sid]="test"
             return True
         @server.on("nickname:set")
         async def nickname(sid,payload): return {"ok":True}
@@ -41,6 +51,7 @@ class SocketIntegration(unittest.IsolatedAsyncioTestCase):
         async def resync(sid): await send_session(sid)
         @server.on("session:requestControl")
         async def request(sid,payload):
+            requests.append(payload["roverId"])
             assigned[sid]=payload["roverId"]
             await send_session(sid)
             return {"success":True,"roverId":assigned[sid]}
@@ -63,6 +74,10 @@ class SocketIntegration(unittest.IsolatedAsyncioTestCase):
         @server.on("command")
         async def command(sid,payload):
             commands.append(payload)
+            if payload["type"]=="undock":
+                state.update(drivingMode=True,docked=False,dockingStatus={"phase":"undocking","movementLocked":True})
+                await server.emit("roverState",{"roverId":"test","state":dict(state)},to=sid)
+                await server.emit("dockingState",{"roverId":"test","docking":state["dockingStatus"]},to=sid)
             return {"id":"accepted"}
         async def until(predicate):
             for _ in range(100):
@@ -81,8 +96,26 @@ class SocketIntegration(unittest.IsolatedAsyncioTestCase):
                     d.http=http
                     await d.connect()
                     await until(lambda:d.session is not None)
-                    await d.join("test")
+                    if docked:
+                        selection_task=asyncio.create_task(d.auto_select_loop())
+                        await until(lambda:d.target=="test")
+                        self.assertEqual(requests,[] if autoassigned else ["test"])
+                    else: await d.join("test")
                     await until(lambda:d.frame is not None and bool(d.sensors) and bool(d.chat) and d.permitted())
+                    if docked:
+                        d.armed=True
+                        self.assertFalse(await d.prepare_drive(d.epoch))
+                        self.assertEqual(commands[-1]["type"],"undock")
+                        await until(lambda:d.dock_view().get("phase")=="undocking")
+                        self.assertFalse(await d.prepare_drive(d.epoch))
+                        self.assertEqual([x["type"] for x in commands],["undock"])
+                        state["dockingStatus"]={"phase":"idle","movementLocked":False}
+                        sid=next(iter(assigned))
+                        await server.emit("roverState",{"roverId":"test","state":dict(state)},to=sid)
+                        await until(lambda:d.ready_to_drive())
+                        self.assertTrue(await d.prepare_drive(d.epoch))
+                        self.assertIsNone(d.dock_operation)
+                        commands.clear()
                     self.assertIsNone(d.safety())
                     d.goal="Look around"
                     self.assertEqual(d.context()["operator_goal"],"Look around")
@@ -92,9 +125,15 @@ class SocketIntegration(unittest.IsolatedAsyncioTestCase):
                     await d.stop("test stop")
                     await until(lambda:len(commands)>1)
                     self.assertEqual(commands[-1]["data"]["driveDirect"],{"left":0,"right":0})
+                    if selection_task:
+                        selection_task.cancel()
+                        await asyncio.gather(selection_task,return_exceptions=True)
                     await d.release()
                     await d.sio.disconnect()
         finally:
+            if selection_task:
+                selection_task.cancel()
+                await asyncio.gather(selection_task,return_exceptions=True)
             if d:
                 if d.camera_task:
                     d.camera_task.cancel()
