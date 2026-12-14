@@ -6,6 +6,13 @@ class PlayerTests(unittest.TestCase):
     def test_drive_preserves_direction(self):
         d=parse_action({"action":"drive","args":{"left":-300,"right":200,"seconds":1.2}},["drive"],500)
         self.assertEqual(d["args"],{"left":-300,"right":200,"seconds":1.2})
+    def test_keyboard_controls(self):
+        for control,pair in (("forward",(275,275)),("left",(-275,275)),("right",(275,-275)),("reverse",(-275,-275))):
+            d=parse_action({"action":control,"pace":"normal","step":"normal"},["drive"],500)
+            self.assertEqual((d["args"]["left"],d["args"]["right"]),pair)
+            self.assertEqual(d["args"]["seconds"],.8)
+        with self.assertRaises(ValueError): parse_action({"action":"drive","args":{"left":0,"right":0,"seconds":2}},["drive"],500)
+        self.assertNotIn("drive",schema_for(["drive","wait"])["properties"]["action"]["enum"])
     def test_invalid_commands(self):
         for raw in ({"action":"drive","args":{"left":1}},{"action":"raw","args":{}},{"action":"drive","args":{"left":True,"right":1,"seconds":1}}):
             with self.assertRaises(ValueError): parse_action(raw,["drive"],500)

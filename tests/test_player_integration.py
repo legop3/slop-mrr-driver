@@ -17,8 +17,8 @@ class PlayerIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_model_stream_and_mrr_tools(self):
         requests=[]
         outputs=[
-          {"action":"drive","intention":"Look at the shelf","observation":"Open floor on left","reason":"Turn toward it","args":{"left":-140,"right":140,"seconds":.2}},
-          {"action":"speak","intention":"Greet the room","observation":"A new view","reason":"Say hello","args":{"text":"Hello from the rover!"},"memory":"I like exploring shelves"},
+          {"action":"left","pace":"slow","step":"short","intention":"Look at the shelf","observation":"Open floor on left"},
+          {"action":"speak","pace":"normal","step":"short","intention":"Greet the room","observation":"A new view","text":"Hello from the rover!","memory":"I like exploring shelves"},
         ]
         async def chat(req):
             data=await req.json(); requests.append(data)
@@ -52,10 +52,10 @@ class PlayerIntegration(unittest.IsolatedAsyncioTestCase):
                     d.sio.emit=AsyncMock()
                     action=await d.infer(d.frame,["drive","wait"])
                     self.assertEqual(len(requests[0]["messages"][-1]["images"]),2)
-                    self.assertEqual(action["args"]["left"],-140)
+                    self.assertEqual(action["args"]["left"],-125)
                     result=await d.execute(action,d.epoch)
                     sent=[c.args[1]["data"]["driveDirect"] for c in d.sio.emit.call_args_list]
-                    self.assertIn({"left":-140,"right":140},sent)
+                    self.assertIn({"left":-125,"right":125},sent)
                     self.assertEqual(sent[-1],{"left":0,"right":0})
                     d.pose=[0,0,20]
                     outcome=d.feedback(action,[0,0,0],0,result)
@@ -63,7 +63,7 @@ class PlayerIntegration(unittest.IsolatedAsyncioTestCase):
                     d.history.append({**action,"result":result,"outcome":outcome})
                     d.set_frame(jpeg("green"))
                     action=await d.infer(d.frame,["speak","wait"])
-                    self.assertEqual(requests[1]["messages"][-2]["role"],"assistant")
+                    self.assertEqual(requests[1]["messages"][-2]["role"],"system")
                     context=json.loads(requests[1]["messages"][-1]["content"])
                     self.assertEqual(context["last_actual_outcome"]["heading_change_deg"],20)
                     d.ack=AsyncMock(return_value={"success":True})

@@ -22,7 +22,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, R
 from PIL import Image, ImageDraw
 from policy import SCHEMA, hazard, motion, normalize_decision, integrate, contact
 from settings import DEFAULTS, validate_settings, ModelManager
-from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, parse_action, PlayerMemory, VisualHistory
+from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, tool_descriptions, parse_action, PlayerMemory, VisualHistory
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("driver")
@@ -547,17 +547,21 @@ class Driver:
             error=(result.get("error") or str(result.get("status"))) if result.get("status") not in (None,"ok","success") else None
             reported=dock.get("error")
             if isinstance(reported,dict) and (phase!="undocking" or op["type"]!="undock"): error=error or reported.get("message")
+            # A confirmed ready state wins over our local timer. The rover may
+            # have finished while the Python loop was busy or a packet was delayed.
+            if op["type"]=="undock" and self.ready_to_drive():
+                self.dock_operation=None
+                self.dock_error=""
+                self.block=""
+                self.event("docking",operation="undock",status="complete")
+                self.phase="Undocked — ready to drive"
+                return True
             if error or (op["type"]=="undock" and now()-op["started"]>18):
                 self.dock_error=str(error or "Undock did not complete within 18 seconds")
                 self.dock_operation=None
                 await self.stop(self.dock_error,fault=True)
                 return False
             if op["type"]=="undock":
-                if self.ready_to_drive():
-                    self.dock_operation=None
-                    self.event("docking",operation="undock",status="complete")
-                    self.phase="Undocked — ready to drive"
-                    return True
                 self.phase="Undocking — waiting for rover confirmation"
                 return False
             if op["type"]=="autoDock":
@@ -583,7 +587,9 @@ class Driver:
             if await self.docking_command("autoDock",epoch): self.phase="Low battery — requesting native auto-dock"
             else: await self.stop(self.dock_error or "Auto-dock rejected",fault=True)
             return False
-        if self.ready_to_drive(): return True
+        if self.ready_to_drive():
+            self.dock_error=""
+            return True
         if phase=="undocking":
             self.phase="Waiting for rover's existing undock operation"
             return False
@@ -903,14 +909,15 @@ class Driver:
           "sensors":{k:self.sensors[k] for k in keys if k in self.sensors},
           "rover_state":{k:state.get(k) for k in ("help","drivingMode","docked","docking","battery","headlightOn")},
           "last_actual_outcome":self.player_outcome,
+          "last_inference_error":self.ai.get("last_error") if self.ai.get("stage")=="error" else None,
           "session":{"mode":session.get("mode"),"objective":objective,"owns_control":self.permitted(),
                      "turn_deadline":turn.get("deadline"),"can_switch":session.get("canLeaveRover")}}
         optional={"recent_experiences":[{k:v.get(k) for k in ("action","args","intention","result","outcome")} for v in list(self.history)[-3:]],
-          "recent_chat":[{"name":str(v.get("nickname",""))[:40],"text":str(v.get("text",""))[:140]} for v in list(self.chat)[-8:] if isinstance(v,dict)],
+          "recent_chat":[{"name":str(v.get("nickname",""))[:40],"text":str(v.get("text",""))[:100]} for v in list(self.chat)[-5:] if isinstance(v,dict)],
           "memory":self.player.notes(5),
           "relative_odometry_mm_deg":self.pose if self.odom else None,
           "other_rovers":[{"id":v.get("id"),"name":v.get("name"),"docked":(v.get("roverState") or {}).get("docked")} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6]}
-        return bounded_context(required,optional,budget=4000)
+        return bounded_context(required,optional,budget=2600)
 
     def ai_status(self):
         data=dict(self.ai)
@@ -932,6 +939,8 @@ class Driver:
             ctx=self.context()
             captured_at=self.frame_at
             views=self.visual.choose(captured_at,frame,self.pose if self.odom else None) if frame else []
+            if len(views)==2 and not await asyncio.to_thread(scene_changed,views[0][1],views[1][1]):
+                views=views[-1:]  # skip duplicate visual input, not changed viewpoints
             def prepare_images():
                 images=[]; panels=[]
                 for stamp,data,pose in views:
@@ -954,21 +963,18 @@ class Driver:
             self.ai["image_size"]=dimensions
             self.ai["image_count"]=len(images)
             ctx["camera_views"]=[{"age_seconds":round(max(0,captured_at-v[0]),1),"relative_pose":v[2]} for v in views]
-            ctx["available_tools"]={k:TOOLS[k] for k in allowed}
+            ctx["available_tools"]=tool_descriptions(allowed)
             self.last_prompt=ctx
             context_text=json.dumps(ctx,ensure_ascii=False,separators=(",",":"))
             self.ai["input_chars"]=len(context_text)
-            # Keep the last actual player turn as conversation, with the actual
-            # tool result in the next user message. Old images stay out of KV cache.
+            # Previous tool results are structured context, not assistant
+            # examples that teach the model to copy an earlier bad action.
             messages=[{"role":"system","content":PLAYER_SYSTEM}]
-            for past in list(self.history)[-1:]:
-                messages.append({"role":"user","content":"Previous turn in this session. Decide what to do."})
-                messages.append({"role":"assistant","content":json.dumps({k:past.get(k) for k in ("action","intention","observation","reason","args")},ensure_ascii=False,separators=(",",":"))})
             msg={"role":"user","content":context_text}
             if images: msg["images"]=images
             messages.append(msg)
             payload={"model":self.model,"stream":True,"format":schema_for(allowed),"keep_alive":"15m",
-              "options":{"num_ctx":self.ctx,"temperature":0.35,"num_predict":256},
+              "options":{"num_ctx":self.ctx,"temperature":0.45,"num_predict":256},
               "messages":messages}
             self.ai["stage"]="queued"
             self.phase="Waiting for model slot"
@@ -976,7 +982,7 @@ class Driver:
                 self.ai["stage"]="waiting"
                 self.phase="Model processing input"
                 async with self.http.post(self.ollama+"/api/chat",json=payload,
-                    timeout=aiohttp.ClientTimeout(total=150,sock_connect=10,sock_read=90)) as res:
+                    timeout=aiohttp.ClientTimeout(total=210,sock_connect=10,sock_read=150)) as res:
                     if res.status>=400: raise RuntimeError("Ollama HTTP "+str(res.status)+": "+(await res.text())[:300])
                     final=None
                     async for line in res.content:
@@ -1003,9 +1009,12 @@ class Driver:
             if timings.get("eval_ms") and timings.get("eval_count"):
                 timings["tokens_per_second"]=round(timings["eval_count"]*1000/timings["eval_ms"],1)
             self.ai["stage"]="validating"
+            if final.get("done_reason")=="length": raise ValueError("Model ran out of output tokens; incomplete action discarded")
             decision=parse_action(json.loads(self.ai["output"]),allowed,self.wheel_limit())
             self.ai.update(stage="decision",accepted=self.ai["accepted"]+1)
             self.model_status="ready"
+            self.block=""
+            self.ai["last_error"]=""
             return decision
         except asyncio.CancelledError:
             self.ai.update(stage="cancelled",result="Inference cancelled")
@@ -1137,13 +1146,15 @@ class Driver:
             if mode=="paused" or self.run_fault or self.models.busy or not self.sio.connected or not self.target: continue
             social=not self.armed and not self.observe and mode=="drive" and not self.permitted()
             if not (self.armed or self.observe or social): continue
-            if now()<self.next_player_turn: continue
+            if now()<self.next_player_turn and not self.dock_operation: continue
             if social and (not self.models.available or not self.models.installed(self.model) or now()-self.last_social<20): continue
             epoch=self.epoch
             try:
                 if self.armed and self.permitted():
                     prepared=await self.prepare_drive(epoch)
-                    if not prepared and not self.dock_hold and not self.dock_operation: continue
+                    # Poll docking until complete before starting a potentially
+                    # long model request. Native docking remains rover-owned.
+                    if self.dock_operation or (not prepared and not self.dock_hold): continue
                     if not self.armed or epoch!=self.epoch: continue
                 allowed=self.available_player_tools(social=social)
                 frame=self.frame if self.frame is not None and now()-self.frame_at<=1.5 else None

@@ -31,6 +31,16 @@ class DockingTests(unittest.IsolatedAsyncioTestCase):
         d.docking={"phase":"idle","movementLocked":False}
         self.assertTrue(await d.prepare_drive(d.epoch))
         self.assertIsNone(d.dock_operation)
+    async def test_late_observed_completion_beats_timeout(self):
+        d=self.d
+        d.roverstate={"drivingMode":False,"docked":True}
+        await d.prepare_drive(d.epoch)
+        d.dock_operation["started"]=now()-90
+        d.roverstate={"drivingMode":True,"docked":False}
+        d.docking={"phase":"idle","movementLocked":False}
+        self.assertTrue(await d.prepare_drive(d.epoch))
+        self.assertTrue(d.armed)
+        self.assertEqual(d.dock_error,"")
     async def test_passive_resume(self):
         self.d.roverstate={"drivingMode":False,"docked":False}
         self.assertFalse(await self.d.prepare_drive(self.d.epoch))
