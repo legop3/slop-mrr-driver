@@ -15,6 +15,7 @@ DEFAULTS={
     "model":"qwen3-vl:4b-instruct","num_ctx":4096,"max_speed":0,
     "require_cliff":True,"require_bump":True,"light_bump_limit":900,
     "video_mode":"auto","ui_password":"",
+    "auto_connect":True,"run_mode":"drive","mission_goal":"Explore the surroundings and navigate around obstacles.",
 }
 RECOMMENDED=[
     {"name":"qwen3-vl:4b-instruct","label":"Qwen3-VL 4B Instruct","detail":"Recommended for RTX 2060 6 GB"},
@@ -47,7 +48,9 @@ def validate_settings(changes,current):
     c["model"]=model_name(c["model"])
     for k,lo,hi in (("num_ctx",2048,8192),("max_speed",0,500),("light_bump_limit",1,4095)):
         if type(c[k]) is not int or not lo<=c[k]<=hi: raise ValueError(f"{k} must be an integer from {lo} to {hi}")
-    for k in ("require_cliff","require_bump"):
+    if c["run_mode"] not in ("drive","observe","paused"): raise ValueError("Invalid run mode")
+    if not isinstance(c["mission_goal"],str) or len(c["mission_goal"])>600: raise ValueError("Invalid mission goal")
+    for k in ("require_cliff","require_bump","auto_connect"):
         if type(c[k]) is not bool: raise ValueError("Invalid "+k)
     if c["video_mode"] not in ("auto","snapshots"): raise ValueError("Invalid camera mode")
     return c

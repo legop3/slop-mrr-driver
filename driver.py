@@ -144,6 +144,14 @@ class Driver:
         self.dock_hold=False
         self.state_at=0
         self.joined_at=0
+        self.goal=self.config["mission_goal"]
+        self.connection_retry_at=0
+        self.connection_backoff=2
+        self.resume_at=0
+        self.camera_retry_at=0
+        self.checked_vision=None
+        self.run_fault=""
+        self.shutting_down=False
         self.db.execute("INSERT OR REPLACE INTO config VALUES ('identity',?)",(self.identity,))
         self.db.commit()
         self.bind()
@@ -156,6 +164,13 @@ class Driver:
         self.ctx=c["num_ctx"]
         self.cookie=c["cookie_user_id"] or "cu_"+self.identity
 
+    def persist_runtime(self,**changes):
+        updated=validate_settings(changes,self.config)
+        self.db.execute("INSERT OR REPLACE INTO config VALUES ('settings',?)",(json.dumps(updated),))
+        self.db.commit()
+        self.config=updated
+        self.apply_config()
+        self.goal=updated["mission_goal"]
     def persist_model(self,name):
         updated=validate_settings({"model":name},self.config)
         self.db.execute("INSERT OR REPLACE INTO config VALUES ('settings',?)",(json.dumps(updated),))
@@ -163,6 +178,8 @@ class Driver:
         self.config=updated
         self.apply_config()
         self.model_status="selected"
+        self.checked_vision=None
+        self.run_fault=""
     def wheel_limit(self):
         limit=self.entry().get("maxWheelSpeed")
         limit=min(500,int(limit)) if type(limit) in (int,float) and limit>0 else 500
@@ -186,6 +203,10 @@ class Driver:
         self.db.commit()
         self.config=updated
         self.apply_config()
+        self.goal=self.config["mission_goal"]
+        self.checked_vision=None
+        self.run_fault=""
+        self.connection_retry_at=0
         self.model_status="not loaded"
         self.event("settings",changed=sorted(changed))
 
@@ -359,7 +380,7 @@ class Driver:
             self.last_motion=[0,0]
             self.phase="disconnected"
             if self.camera_task: self.camera_task.cancel()
-            self.event("connection",status="disconnected",note="Manual reconnect required")
+            self.event("connection",status="disconnected",note="Automatic reconnect enabled" if self.config["auto_connect"] else "Automatic reconnect disabled")
         @s.on("session:sync")
         async def sync(snapshot,revision):
             self.session=snapshot
@@ -441,6 +462,7 @@ class Driver:
             if isinstance(msg,dict): self.chat.append(msg)
         @s.on("session:duplicateIdentity")
         async def duplicate(*args):
+            self.persist_runtime(auto_connect=False,run_mode="paused")
             await self.stop("Duplicate MRR identity")
         @s.on("session:roverRemovalNotice")
         async def removed(*args):
@@ -509,7 +531,7 @@ class Driver:
             if error or (op["type"]=="undock" and now()-op["started"]>18):
                 self.dock_error=str(error or "Undock did not complete within 18 seconds")
                 self.dock_operation=None
-                await self.stop(self.dock_error)
+                await self.stop(self.dock_error,fault=True)
                 return False
             if op["type"]=="undock":
                 if self.ready_to_drive():
@@ -528,7 +550,7 @@ class Driver:
                 elif now()-op["started"]>180:
                     self.dock_operation=None
                     self.dock_error="Dock seeking timed out"
-                    await self.stop(self.dock_error)
+                    await self.stop(self.dock_error,fault=True)
                 else: self.phase="Rover seeking dock"
                 return False
         if self.dock_hold:
@@ -540,7 +562,7 @@ class Driver:
                 self.phase="Charging — waiting for battery"
                 return False
             if await self.docking_command("autoDock",epoch): self.phase="Low battery — requesting native auto-dock"
-            else: await self.stop(self.dock_error or "Auto-dock rejected")
+            else: await self.stop(self.dock_error or "Auto-dock rejected",fault=True)
             return False
         if self.ready_to_drive(): return True
         if phase=="undocking":
@@ -549,7 +571,7 @@ class Driver:
         # Undock also resumes driving from passive mode, as in official web UI.
         if self.needs_undock():
             if await self.docking_command("undock",epoch): self.phase="Undocking / enabling driving mode"
-            else: await self.stop(self.dock_error or "Undock rejected")
+            else: await self.stop(self.dock_error or "Undock rejected",fault=True)
             return False
         # Non-Roomba bridges may not report drive mode. Use their normal drive
         # path only if there is no explicit lock, and let MRR enforce permission.
@@ -606,7 +628,92 @@ class Driver:
                 self.pending_motion.pop(seq,None)
                 raise
             self.last_motion=[l,r]
-    async def stop(self,reason="Operator stop"):
+    async def automatic_step(self):
+        """One lifecycle iteration. Persisted intent is separate from live permission."""
+        if self.shutting_down: return
+        if not self.config["auto_connect"]:
+            return
+        if not self.url:
+            self.phase="Waiting for MRR server URL"
+            return
+        if not self.sio.connected:
+            if now()<self.connection_retry_at: return
+            self.phase="Connecting to MRR"
+            try:
+                await self.connect()
+                self.connection_backoff=2
+                self.connection_retry_at=0
+            except Exception as e:
+                self.connection_retry_at=now()+self.connection_backoff
+                self.connection_backoff=min(60,self.connection_backoff*2)
+                self.phase="MRR unavailable — reconnecting automatically"
+                self.block=str(e)[:200]
+                self.event("connection",status="retry",error=self.block)
+                if self.sio.connected:
+                    with contextlib.suppress(Exception): await self.sio.disconnect()
+            return
+        # Repair a failed media task or a feed which has stopped producing frames.
+        if self.target and now()>=self.camera_retry_at:
+            failed=self.camera_task is None or self.camera_task.done()
+            stale=now()-max(self.frame_at,self.joined_at)>12
+            if failed or stale:
+                self.camera_retry_at=now()+15
+                if self.camera_task and not self.camera_task.done():
+                    self.camera_task.cancel()
+                    await asyncio.gather(self.camera_task,return_exceptions=True)
+                self.camera_task=asyncio.create_task(self.camera(self.target))
+                self.event("camera",status="reconnecting")
+        mode=self.config["run_mode"]
+        if mode=="paused" or self.run_fault:
+            return
+        if self.armed or self.observe or now()<self.resume_at: return
+        if not self.target:
+            self.phase="Waiting for automatic rover selection"
+            return
+        if self.models.busy:
+            self.phase="Waiting for model operation"
+            return
+        if not self.models.available or not self.models.installed(self.model):
+            self.phase="Waiting for installed vision model"
+            return
+        if mode=="drive" and not self.permitted():
+            self.phase="Waiting for MRR turn"
+            return
+        epoch=self.epoch
+        if self.checked_vision!=self.model:
+            try:
+                info=await self.models.request("POST","/api/show",{"model":self.model})
+                if "vision" not in info.get("capabilities",[]):
+                    self.run_fault="Selected model does not support vision"
+                    self.phase=self.run_fault
+                    return
+                self.checked_vision=self.model
+            except Exception as e:
+                self.resume_at=now()+10
+                self.phase="Waiting for model: "+str(e)[:120]
+                return
+        if epoch!=self.epoch or self.config["run_mode"]!=mode or not self.config["auto_connect"] or not self.sio.connected or not self.target or self.models.busy or (mode=="drive" and not self.permitted()): return
+        self.goal=self.config["mission_goal"]
+        self.armed=mode=="drive"
+        self.observe=mode=="observe"
+        self.block=""
+        self.phase="Starting automatic mission" if self.armed else "Observing"
+        self.event("mission",status="started",mode=mode,goal=self.goal)
+
+    async def automatic_loop(self):
+        while not self.shutting_down:
+            await asyncio.sleep(1)
+            try:
+                async with self.lock: await self.automatic_step()
+            except asyncio.CancelledError: raise
+            except Exception as e:
+                self.resume_at=now()+10
+                self.event("automation",error=str(e)[:200])
+
+    async def stop(self,reason="Operator stop",pause=False,fault=False):
+        if pause: self.persist_runtime(run_mode="paused")
+        if fault: self.run_fault=reason
+        self.resume_at=now()+3
         cancel_docking=bool((self.dock_operation or {}).get("type")=="autoDock" or self.dock_view().get("phase")=="seeking")
         self.epoch+=1
         self.pending_motion.clear()
@@ -834,7 +941,7 @@ class Driver:
                 elif d["action"]=="dock":
                     result="Native auto-dock requested" if await self.docking_command("autoDock",epoch) else "Dock request rejected: "+self.dock_error
                 elif d["action"]=="done":
-                    await self.stop("Model reports goal complete; verify")
+                    await self.stop("Model reports goal complete; verify",pause=True)
                     result="Goal complete (model assessment)"
                 else:
                     result=await self.execute(d,epoch)
@@ -854,6 +961,7 @@ class Driver:
                 if epoch==self.epoch:
                     self.model_status=str(e)[:300]
                     await self.stop("Planner error: "+str(e)[:180])
+                    self.resume_at=now()+15
 
     async def watchdog(self):
         while True:
@@ -861,12 +969,13 @@ class Driver:
             if self.armed:
                 if any(now()-t>1.0 for t in self.pending_motion.values()):
                     await self.stop("MRR drive command acknowledgement timed out")
+                    self.resume_at=now()+10
                 elif any(self.last_motion) and (reason:=self.safety()):
                     await self.stop(reason)
 
     def status(self):
         s=self.session or {}
-        return {"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
+        return {"run_mode":self.config["run_mode"],"auto_connect":self.config["auto_connect"],"run_fault":self.run_fault,"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
           "target":self.target,"permitted":self.permitted(),"safety":self.safety(),"goal":self.goal,
           "media":self.media,"frame_age":round(now()-self.frame_at,2) if self.frame else None,
           "sensor_age":round(now()-self.sensor_at,2) if self.sensor_at else None,"model":self.model,"model_status":self.model_status,
@@ -888,9 +997,10 @@ def scene_changed(a,b):
 async def startup(app):
     d=app["driver"]
     d.http=aiohttp.ClientSession()
-    d.tasks=[asyncio.create_task(d.planner()),asyncio.create_task(d.watchdog()),asyncio.create_task(d.models.monitor()),asyncio.create_task(d.identity_loop()),asyncio.create_task(d.auto_select_loop())]
+    d.tasks=[asyncio.create_task(d.planner()),asyncio.create_task(d.watchdog()),asyncio.create_task(d.models.monitor()),asyncio.create_task(d.identity_loop()),asyncio.create_task(d.auto_select_loop()),asyncio.create_task(d.automatic_loop())]
 async def cleanup(app):
     d=app["driver"]
+    d.shutting_down=True
     await d.stop("Shutdown")
     await d.models.cancel()
     for t in d.tasks: t.cancel()
@@ -927,12 +1037,14 @@ async def action(req):
         p=await req.json()
         op=p.get("op")
         if op=="stop":
-            await d.stop(); return web.json_response({"ok":True})
+            await d.stop(pause=True); return web.json_response({"ok":True})
         async with d.lock:
             if op=="connect":
                 d.auto_rover=True
-                await d.connect()
+                d.persist_runtime(auto_connect=True)
+                d.connection_retry_at=0
             elif op=="disconnect":
+                d.persist_runtime(auto_connect=False)
                 await d.release()
                 if d.sio.connected: await d.sio.disconnect()
             elif op=="join":
@@ -940,28 +1052,21 @@ async def action(req):
                 await d.join(str(p["rover"]))
             elif op=="release":
                 d.auto_rover=False
+                await d.stop("Manual release",pause=True)
                 await d.release()
             elif op=="auto_rover":
                 await d.release()
                 d.auto_rover=True
                 d.last_rover_attempt=0
             elif op in ("arm","observe"):
-                goal=str(p.get("goal","")).strip()[:600]
-                if not goal: goal="Explore the surroundings and navigate around obstacles."
-                if not d.target: raise ValueError("Select a rover first")
-                if d.models.busy: raise ValueError("Model operation in progress")
-                if not d.models.installed(d.model): raise ValueError("Download the selected model in Settings first")
-                if not d.models.available: raise ValueError("Local model service is not ready")
-                await d.stop("New goal")
-                d.goal=goal
+                goal=str(p.get("goal","")).strip()[:600] or "Explore the surroundings and navigate around obstacles."
+                await d.stop("New mission")
+                d.persist_runtime(run_mode="drive" if op=="arm" else "observe",mission_goal=goal,auto_connect=True)
+                d.run_fault=""
+                d.resume_at=0
+                d.connection_retry_at=0
                 d.history.clear()
-                if op=="arm" and not d.permitted(): raise ValueError("MRR has not granted control of this rover")
-                if op=="arm":
-                    epoch=d.epoch
-                    info=await d.models.request("POST","/api/show",{"model":d.model})
-                    if "vision" not in info.get("capabilities",[]): raise ValueError("Selected model does not support vision")
-                    if epoch!=d.epoch or not d.permitted(): raise ValueError("Start cancelled or control lost")
-                d.armed=op=="arm"; d.observe=op=="observe"; d.block=""
+                if not d.target: d.auto_rover=True
                 d.event("goal",goal=goal,mode=op)
             elif op=="settings": await d.save_config(p.get("settings",{}))
             elif op=="model_select": await d.models.select(p.get("model"))
