@@ -13,6 +13,11 @@ class PlayerTests(unittest.TestCase):
             self.assertEqual(d["args"]["seconds"],.8)
         with self.assertRaises(ValueError): parse_action({"action":"drive","args":{"left":0,"right":0,"seconds":2}},["drive"],500)
         self.assertNotIn("drive",schema_for(["drive","wait"])["properties"]["action"]["enum"])
+    def test_visual_assessment_is_retained(self):
+        d=parse_action({"action":"left","pace":"normal","step":"short","left_path":"open","ahead_path":"blocked","right_path":"unknown","reason":"Wall ahead"},["drive"],500)
+        self.assertEqual(d["paths"],{"left":"open","ahead":"blocked","right":"unknown"})
+        self.assertEqual(d["reason"],"Wall ahead")
+        self.assertEqual(d["control"],"left")
     def test_invalid_commands(self):
         for raw in ({"action":"drive","args":{"left":1}},{"action":"raw","args":{}},{"action":"drive","args":{"left":True,"right":1,"seconds":1}}):
             with self.assertRaises(ValueError): parse_action(raw,["drive"],500)

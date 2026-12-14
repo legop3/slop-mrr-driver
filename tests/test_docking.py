@@ -41,6 +41,27 @@ class DockingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await d.prepare_drive(d.epoch))
         self.assertTrue(d.armed)
         self.assertEqual(d.dock_error,"")
+    async def test_unintended_dock_return_is_model_context(self):
+        d=self.d
+        d.roverstate={"drivingMode":False,"docked":True}
+        d.docking={"phase":"charging"}
+        d.record_dock_observation()
+        d.roverstate={"drivingMode":True,"docked":False}
+        d.docking={"phase":"idle"}
+        d.record_dock_observation()
+        d.last_drive_outcome={"control":"forward","distance_mm":16}
+        d.roverstate={"drivingMode":False,"docked":True}
+        d.docking={"phase":"charging"}
+        d.record_dock_observation()
+        d.record_dock_observation()
+        self.assertEqual(d.dock_returns,1)
+        d.roverstate={"drivingMode":True,"docked":False}
+        d.docking={"phase":"idle"}
+        d.record_dock_observation()
+        ctx=d.context()["dock_experience"]
+        self.assertEqual(ctx["unintended_returns"],1)
+        self.assertEqual(ctx["recent"][-2]["last_drive"]["control"],"forward")
+        self.assertEqual(ctx["recent"][-1]["event"],"left_dock")
     async def test_passive_resume(self):
         self.d.roverstate={"drivingMode":False,"docked":False}
         self.assertFalse(await self.d.prepare_drive(self.d.epoch))

@@ -17,7 +17,7 @@ class PlayerIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_model_stream_and_mrr_tools(self):
         requests=[]
         outputs=[
-          {"action":"left","pace":"slow","step":"short","intention":"Look at the shelf","observation":"Open floor on left"},
+          {"left_path":"open","ahead_path":"blocked","right_path":"unknown","action":"left","pace":"slow","step":"short","intention":"Look at the shelf","observation":"Open floor on left","reason":"Wall ahead; turn left"},
           {"action":"speak","pace":"normal","step":"short","intention":"Greet the room","observation":"A new view","text":"Hello from the rover!","memory":"I like exploring shelves"},
         ]
         async def chat(req):

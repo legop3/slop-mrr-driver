@@ -91,6 +91,10 @@ class Driver:
         self.next_player_turn=0
         self.player_outcome=None
         self.player_allowed=[]
+        self.dock_history=collections.deque(maxlen=8)
+        self.dock_observed=None
+        self.dock_returns=0
+        self.last_drive_outcome=None
         self.target=None
         self.sensors={}
         self.roverstate=None
@@ -444,11 +448,13 @@ class Driver:
                 self.roverstate=data.get("state") or {}
                 self.state_at=now()
                 if isinstance(self.roverstate.get("dockingStatus"),dict): self.docking=self.roverstate["dockingStatus"]
+                self.record_dock_observation()
         @s.on("dockingState")
         async def docking_state(data):
             if self.target and str(data.get("roverId"))==self.target:
                 self.docking=data.get("docking") or {}
                 self.state_at=now()
+                self.record_dock_observation()
         @s.on("commandAck")
         async def command_result(data):
             if self.target and str(data.get("roverId"))==self.target and data.get("id"):
@@ -533,12 +539,37 @@ class Driver:
                 self.event("docking",operation=kind,status="rejected",error=self.dock_error)
                 return False
 
+    def record_dock_observation(self):
+        state=self.reported_state(); dock=self.dock_view()
+        if state.get("docked") is True or dock.get("phase") in ("docked","charging"):
+            observed=True
+        elif state.get("docked") is False and dock.get("phase") not in ("undocking","seeking","assisting"):
+            observed=False
+        else: return
+        previous=self.dock_observed
+        if previous==observed: return
+        self.dock_observed=observed
+        intentional=bool((self.dock_operation or {}).get("type")=="autoDock" or self.dock_hold)
+        if observed and previous is False:
+            if not intentional: self.dock_returns+=1
+            entry={"event":"returned_to_dock" if not intentional else "requested_docking_completed",
+                   "last_drive":self.last_drive_outcome,"pose":list(self.pose) if self.odom else None}
+            self.dock_history.append(entry)
+            self.event("player_environment",**entry)
+        elif not observed and previous is True:
+            entry={"event":"left_dock","pose":list(self.pose) if self.odom else None}
+            self.dock_history.append(entry)
+            self.event("player_environment",**entry)
+        elif observed:
+            self.dock_history.append({"event":"initially_docked"})
+
     async def prepare_drive(self,epoch):
         """Advance the rover-owned docking lifecycle without blocking UI/stop."""
         if not self.armed or epoch!=self.epoch: return False
         if not self.permitted():
             self.phase="Waiting for MRR turn"
             return False
+        self.record_dock_observation()
         state=self.reported_state(); dock=self.dock_view()
         phase=dock.get("phase")
         op=self.dock_operation
@@ -787,6 +818,7 @@ class Driver:
         self.history.clear(); self.decision=None
         self.visual.clear(); self.contact_seq=0; self.contact_active=False; self.player_outcome=None
         self.next_player_turn=0
+        self.dock_history.clear(); self.dock_observed=None; self.dock_returns=0; self.last_drive_outcome=None
         self.sensors={}; self.sensor_at=0; self.sensor_ts=None; self.roverstate=None
         self.docking={}; self.dock_operation=None; self.dock_results.clear(); self.dock_hold=False; self.dock_error=""; self.state_at=0
         self.frame=None; self.frame_at=0; self.frame_ts=0
@@ -909,6 +941,8 @@ class Driver:
           "sensors":{k:self.sensors[k] for k in keys if k in self.sensors},
           "rover_state":{k:state.get(k) for k in ("help","drivingMode","docked","docking","battery","headlightOn")},
           "last_actual_outcome":self.player_outcome,
+          "dock_experience":{"unintended_returns":self.dock_returns,"recent":list(self.dock_history)[-4:],
+                             "current_phase":self.dock_view().get("phase")},
           "last_inference_error":self.ai.get("last_error") if self.ai.get("stage")=="error" else None,
           "session":{"mode":session.get("mode"),"objective":objective,"owns_control":self.permitted(),
                      "turn_deadline":turn.get("deadline"),"can_switch":session.get("canLeaveRover")}}
@@ -917,7 +951,7 @@ class Driver:
           "memory":self.player.notes(5),
           "relative_odometry_mm_deg":self.pose if self.odom else None,
           "other_rovers":[{"id":v.get("id"),"name":v.get("name"),"docked":(v.get("roverState") or {}).get("docked")} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6]}
-        return bounded_context(required,optional,budget=2600)
+        return bounded_context(required,optional,budget=3300)
 
     def ai_status(self):
         data=dict(self.ai)
@@ -939,13 +973,15 @@ class Driver:
             ctx=self.context()
             captured_at=self.frame_at
             views=self.visual.choose(captured_at,frame,self.pose if self.odom else None) if frame else []
-            if len(views)==2 and not await asyncio.to_thread(scene_changed,views[0][1],views[1][1]):
-                views=views[-1:]  # skip duplicate visual input, not changed viewpoints
+            if len(views)==2:
+                old_pose,new_pose=views[0][2],views[1][2]
+                moved=old_pose is not None and new_pose is not None and (mathdist(old_pose,new_pose)>8 or abs((new_pose[2]-old_pose[2]+180)%360-180)>3)
+                if not moved and not await asyncio.to_thread(scene_changed,views[0][1],views[1][1]): views=views[-1:]
             def prepare_images():
                 images=[]; panels=[]
-                for stamp,data,pose in views:
+                for i,(stamp,data,pose) in enumerate(views):
                     with Image.open(io.BytesIO(data)) as im:
-                        im.thumbnail((384,288))
+                        im.thumbnail((640,480) if i==len(views)-1 else (320,240))
                         im=im.convert("RGB")
                         out=io.BytesIO(); im.save(out,format="JPEG",quality=85)
                         images.append(base64.b64encode(out.getvalue()).decode())
@@ -974,7 +1010,7 @@ class Driver:
             if images: msg["images"]=images
             messages.append(msg)
             payload={"model":self.model,"stream":True,"format":schema_for(allowed),"keep_alive":"15m",
-              "options":{"num_ctx":self.ctx,"temperature":0.45,"num_predict":256},
+              "options":{"num_ctx":self.ctx,"temperature":0.45,"num_predict":320},
               "messages":messages}
             self.ai["stage"]="queued"
             self.phase="Waiting for model slot"
@@ -1136,6 +1172,10 @@ class Driver:
             outcome["heading_change_deg"]=round((after[2]-before[2]+180)%360-180,1)
         if d["action"]=="drive" and (d["args"]["left"] or d["args"]["right"]) and outcome.get("distance_mm")==0 and outcome.get("heading_change_deg")==0 and result=="Movement completed":
             outcome["result"]="Movement commanded, but telemetry shows no displacement"
+        if d["action"]=="drive":
+            self.last_drive_outcome={"control":d.get("control"),"distance_mm":outcome.get("distance_mm"),
+                 "heading_change_deg":outcome.get("heading_change_deg"),"result":outcome["result"]}
+            self.record_dock_observation()
         self.player_outcome=outcome
         return outcome
 
@@ -1171,6 +1211,8 @@ class Driver:
                 if not self.observe: self.player.remember(d)
                 before=list(self.pose) if self.odom else None
                 bump_before=self.contact_seq
+                dock_before=self.dock_returns
+                if d["action"]=="drive": self.last_drive_outcome={"control":d.get("control"),"args":d["args"],"result":"in progress"}
                 self.ai.update(stage="executing",result="Executing "+d["action"])
                 try:
                     if self.observe:
@@ -1188,6 +1230,9 @@ class Driver:
                 except Exception as e:
                     result="Action failed: "+(str(e) or type(e).__name__)
                 outcome=self.feedback(d,before,bump_before,result)
+                if self.dock_returns>dock_before:
+                    outcome["result"]="Unintentionally returned to dock, not exploration progress"
+                    outcome["returned_to_dock"]=True
                 record={**d,"result":outcome["result"],"outcome":outcome,"goal":self.goal}
                 if d["action"]!="switch_rover" or epoch==self.epoch: self.history.append(record)
                 self.ai.update(stage="complete",result=outcome["result"])
@@ -1220,7 +1265,7 @@ class Driver:
 
     def status(self):
         s=self.session or {}
-        return {"player":{"intention":self.player.intention,"memory":self.player.notes(20),"last_outcome":self.player_outcome,"tools":self.player_allowed},"ai":self.ai_status(),"ai_frame_seq":self.ai_frame_seq,"frame_seq":self.frame_seq,"run_mode":self.config["run_mode"],"auto_connect":self.config["auto_connect"],"run_fault":self.run_fault,"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
+        return {"player":{"intention":self.player.intention,"memory":self.player.notes(20),"last_outcome":self.player_outcome,"dock_experience":{"returns":self.dock_returns,"recent":list(self.dock_history)},"tools":self.player_allowed},"ai":self.ai_status(),"ai_frame_seq":self.ai_frame_seq,"frame_seq":self.frame_seq,"run_mode":self.config["run_mode"],"auto_connect":self.config["auto_connect"],"run_fault":self.run_fault,"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
           "target":self.target,"permitted":self.permitted(),"safety":self.safety(),"goal":self.goal,
           "media":self.media,"frame_age":round(now()-self.frame_at,2) if self.frame else None,
           "sensor_age":round(now()-self.sensor_at,2) if self.sensor_at else None,"model":self.model,"model_status":self.model_status,
