@@ -1,5 +1,8 @@
-name: CI
-on: [push, pull_request]
+name: CI and container
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+  packages: write
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -9,7 +12,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python -m compileall -q driver.py policy.py tests
+      - run: python -m compileall -q driver.py policy.py settings.py supervisor.py tests
       - run: python -m unittest discover -s tests -v
-      - run: python -c "import driver"
-      - run: docker build -t slop-mrr-driver:test .
+      - run: docker build -t ghcr.io/legop3/slop-mrr-driver:latest .
+      - name: Single-container startup smoke test
+        run: |
+          docker run -d --name slop-test -p 127.0.0.1:18088:8080 ghcr.io/legop3/slop-mrr-driver:latest
+          trap 'docker logs slop-test; docker rm -f slop-test' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18088/api/config | python -c 'import sys,json; x=json.load(sys.stdin); assert x["models"]["available"]; assert x["settings"]["model"]=="qwen3-vl:4b-instruct"'; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Publish GHCR image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag ghcr.io/legop3/slop-mrr-driver:latest ghcr.io/legop3/slop-mrr-driver:${{ github.sha }}
+          docker push ghcr.io/legop3/slop-mrr-driver:${{ github.sha }}
+          docker push ghcr.io/legop3/slop-mrr-driver:latest

@@ -2,25 +2,23 @@
 
 A standalone, normal MultiRoombaRover client. Uses a local vision-language model, not a rover bridge or server plugin. No changes to MRR required. Designed for an RTX 2060 6 GB with NVIDIA Container Toolkit and Docker Compose v2.
 
-## Start on Fedora
+## Quick start
 
-Install the NVIDIA driver and NVIDIA Container Toolkit for Docker using NVIDIA's official instructions. Check GPU access:
+Docker Compose v2 (2.30+ for GPU syntax), NVIDIA driver and NVIDIA Container Toolkit are the only host prerequisites. See https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html if GPU access is not configured.
+
+Save the repository's [compose.yaml](https://github.com/legop3/slop-mrr-driver/blob/main/compose.yaml) and run:
 
 ```sh
-nvidia-smi
-docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
-git clone https://github.com/legop3/slop-mrr-driver.git
-cd slop-mrr-driver
-cp .env.example .env
-# Set MRR_URL and optionally nickname / dedicated identity.
-nano .env
-docker compose up -d --build
-docker compose exec ollama ollama pull qwen3-vl:4b-instruct
+docker compose up -d
 ```
 
-Open http://127.0.0.1:8088 on the Fedora desktop. For a remote browser, use an SSH tunnel (ssh -L 8088:127.0.0.1:8088 your-fedora-host). Do not expose this control UI to the public internet. Optional UI_PASSWORD enables HTTP Basic auth, username driver; use TLS if reverse proxying. The Ollama port is not exposed. NVIDIA toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+Open http://localhost:8088. Enter your MRR URL and nickname in Settings, save, choose a vision model (Qwen3-VL 4B is preselected), click Download selected model, watch progress, and optionally run the vision smoke test. Connect to MRR and select a rover. No .env file, no separate model service, no model-pull command, no local build. Settings, model files and memory survive restarts in the named volume.
 
-Connect MRR, choose a rover, request control, enter a goal, then Observe only. Check the actual model observations against the image. Arm only after testing emergency stop and verifying physical safety in a flat enclosed supervised environment. STOP / Escape disarms. Disconnect or release when finished. No autonomous resume on reconnect. Model is configurable in .env; 4B instruct Q4 is roughly 3.3 GB on disk, actual VRAM depends on image, context, desktop usage and runtime. If GPU offloads to CPU, try qwen3-vl:2b-instruct and pull it first. Check docker compose exec ollama ollama ps. No speed or full-GPU claim until measured.
+The image includes Ollama and the driver, with a supervisor and internal-only model API. GHCR is published after automated tests and a CPU container startup smoke test. For updates use `docker compose pull && docker compose up -d`. For logs use `docker compose logs -f`.
+
+The dashboard is loopback-only by default; use an SSH tunnel for remote access. You can configure an optional dashboard password in Settings (username driver); use TLS if reverse proxying. Never publicly expose the dashboard. The local model test uses a real image and reports elapsed time and Ollama's loaded-model VRAM usage; it is not a navigation benchmark. If the 4B model offloads onto CPU, choose/download the 2B model or reduce context length in Settings.
+
+Connect to MRR, choose a rover, enter a goal, then Observe only. Check model observations against the image. Arm only in a flat enclosed supervised area after verifying physical stop and rover-side deadman behavior. STOP / Escape disarms; no autonomous resume on reconnect.
 
 ## Architecture
 
@@ -33,13 +31,13 @@ Connect MRR, choose a rover, request control, enter a goal, then Observe only. C
 
 ## Safety and limitations
 
-The client cannot guarantee a stop across a network partition or process crash. Verify rover-side deadman timeout and physical stop behavior first. Use an enclosed test space; never near stairs, people or pets. The default requires real cliff and bumper/wheel-drop data. Custom rovers without those sensors are intentionally blocked; REQUIRE_CLIFF=false and REQUIRE_BUMP=false are explicit supervised-test overrides for appropriate flat enclosed setups, not substitutes for sensors. Proximity threshold is a raw sensor signal, not distance; calibrate LIGHT_BUMP_LIMIT to hardware. There is no blind bump recovery, dock/undock, physical accessory manipulation, audio control, or automatic chat posting. The model observes relevant session activity but local operator goals are the only authority. A 4B VLM is fallible and cannot promise reliable navigation. No autonomous control when MRR refuses it.
+The client cannot guarantee a stop across a network partition or process crash. Verify rover-side deadman timeout and physical stop behavior first. Use an enclosed test space; never near stairs, people or pets. The default requires real cliff and bumper/wheel-drop data. Custom rovers without those sensors are intentionally blocked; Turning off the respective sensor requirements in Settings are explicit supervised-test overrides for appropriate flat enclosed setups, not substitutes for sensors. Proximity threshold is a raw sensor signal, not distance; calibrate the proximity threshold in Settings to hardware. There is no blind bump recovery, dock/undock, physical accessory manipulation, audio control, or automatic chat posting. The model observes relevant session activity but local operator goals are the only authority. A 4B VLM is fallible and cannot promise reliable navigation. No autonomous control when MRR refuses it.
 
 ## Testing
 
 ```sh
 python -m unittest discover -s tests -v
-docker compose logs -f driver ollama
+docker compose logs -f
 ```
 
 CI compiles and imports the app, runs pure policy tests and builds the image. Hardware, live MRR compatibility, WHEP ICE traversal, model response latency and VRAM must be tested on the intended system. MRR interface references:

@@ -10,7 +10,7 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.p=patch.dict(os.environ,{"DATA_DIR":self.tmp.name,"REQUIRE_CLIFF":"true","REQUIRE_BUMP":"true","LIGHT_BUMP_LIMIT":"900"})
         self.p.start()
-        self.d=Driver()
+        self.d=Driver(data_dir=self.tmp.name)
         self.d.sio.connected=True
         self.d.sio.emit=AsyncMock()
         self.d.target="r"

@@ -76,7 +76,7 @@ class SocketIntegration(unittest.IsolatedAsyncioTestCase):
             await site.start()
             port=site._server.sockets[0].getsockname()[1]
             with patch.dict(os.environ,{"DATA_DIR":tmp.name,"MRR_URL":f"http://127.0.0.1:{port}","VIDEO_MODE":"snapshots","MRR_COOKIE_USER_ID":""}):
-                d=Driver()
+                d=Driver(data_dir=tmp.name,initial_settings={"mrr_url":f"http://127.0.0.1:{port}","video_mode":"snapshots"})
                 async with ClientSession() as http:
                     d.http=http
                     await d.connect()
