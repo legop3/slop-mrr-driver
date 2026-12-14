@@ -15,7 +15,7 @@ DEFAULTS={
     "model":"qwen3-vl:4b-instruct","num_ctx":4096,"max_speed":0,
     "require_cliff":True,"require_bump":True,"light_bump_limit":900,
     "video_mode":"auto","ui_password":"",
-    "auto_connect":True,"run_mode":"drive","mission_goal":"Explore the surroundings and navigate around obstacles.",
+    "auto_connect":True,"run_mode":"drive","mission_goal":"Be an independent MRR player. Choose your own activities, explore, and socialize.",
 }
 RECOMMENDED=[
     {"name":"qwen3-vl:4b-instruct","label":"Qwen3-VL 4B Instruct","detail":"Recommended for RTX 2060 6 GB"},
