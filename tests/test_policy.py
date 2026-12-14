@@ -9,21 +9,21 @@ class PolicyTests(unittest.TestCase):
         self.d={"action":"forward","confidence":.9,"clear":True,"observation":"Open floor","reason":"Clear","landmark":""}
     def test_clear(self):
         self.assertIsNone(hazard(self.s,self.state))
-        self.assertEqual(motion(self.d,500),(150,150,.8))
+        self.assertEqual(motion(self.d,500),(250,250,.8))
     def test_cliff(self):
         self.s["cliffLeft"]=True
         self.assertEqual(hazard(self.s,self.state),"Cliff")
     def test_unknown(self):
         self.s.pop("cliffLeft")
-        self.assertEqual(hazard(self.s,self.state),"Cliff coverage missing")
+        self.assertIsNone(hazard(self.s,self.state))
     def test_bump(self):
         self.s["bumpsAndWheelDrops"]["bumpRight"]=True
-        self.assertEqual(hazard(self.s,self.state),"Bumper contact")
+        self.assertIsNone(hazard(self.s,self.state))
     def test_docked(self):
         self.state["docked"]=True
-        self.assertEqual(hazard(self.s,self.state),"Docking or docked")
+        self.assertEqual(hazard(self.s,self.state),"Rover docking or docked")
     def test_uncertainty(self):
-        self.d["confidence"]=.4
+        self.d["clear"]=False
         self.assertEqual(motion(self.d,90),(0,0,0))
     def test_invalid(self):
         self.d["action"]="raw"
@@ -33,5 +33,5 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(integrate([0,0,0],{"distanceMm":100,"angleDeg":0}),[100,0,0])
     def test_battery(self):
         self.state["battery"]={"needsCharge":True}
-        self.assertEqual(hazard(self.s,self.state),"Battery requires charging")
+        self.assertIsNone(hazard(self.s,self.state))
 if __name__=="__main__": unittest.main()

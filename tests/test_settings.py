@@ -19,7 +19,7 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(d.armed)
             d.db.close()
     def test_validation(self):
-        for changes in ({"mrr_url":"file:///tmp"},{"mrr_url":"https://example.com/abc"},{"max_speed":500},{"require_cliff":"false"},{"model":"../bad"},{"cookie_user_id":"wrong"}):
+        for changes in ({"mrr_url":"file:///tmp"},{"mrr_url":"https://example.com/abc"},{"max_speed":501},{"require_cliff":"false"},{"model":"../bad"},{"cookie_user_id":"wrong"}):
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 validate_settings(changes,DEFAULTS)
         self.assertEqual(model_name("qwen3-vl"),"qwen3-vl:latest")

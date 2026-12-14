@@ -1,7 +1,7 @@
 """Pure, testable motion policy. No model output ever becomes a raw command."""
 import math
 
-ACTIONS = ("forward", "left", "right", "arc_left", "arc_right", "stop", "done")
+ACTIONS = ("forward", "reverse", "left", "right", "arc_left", "arc_right", "stop", "done")
 SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["action", "confidence", "clear", "observation", "reason", "landmark"],
@@ -12,6 +12,8 @@ SCHEMA = {
         "observation": {"type": "string", "maxLength": 240},
         "reason": {"type": "string", "maxLength": 240},
         "landmark": {"type": "string", "maxLength": 100},
+        "speed_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "duration_seconds": {"type": "number", "minimum": 0.1, "maximum": 2},
         "nickname": {"type": "string", "maxLength": 32, "description": "Empty to keep your current name; otherwise your new self-chosen nickname."},
     },
 }
@@ -32,47 +34,32 @@ def validate(d):
             raise ValueError("Invalid " + k)
     if "nickname" in d and (not isinstance(d["nickname"],str) or len(d["nickname"])>32):
         raise ValueError("Invalid nickname field")
+    for k,lo,hi in (("speed_fraction",0,1),("duration_seconds",.1,2)):
+        if k in d and (type(d[k]) not in (int,float) or not math.isfinite(d[k]) or not lo<=d[k]<=hi): raise ValueError("Invalid "+k)
     return d
 
-def hazard(sensors, state, require_cliff=True, require_bump=True, light_limit=900):
-    if not isinstance(state, dict) or state.get("drivingMode") is not True:
-        return "Driving mode unavailable"
-    if any(state.get(k) is True for k in ("docked", "docking", "dockAssist")):
-        return "Docking or docked"
-    if (state.get("help") or {}).get("needed"):
-        return "Rover needs help"
-    if any((state.get("battery") or {}).get(k) is True for k in ("critical", "low", "needsCharge")):
-        return "Battery requires charging"
-    b = sensors.get("bumpsAndWheelDrops") or {}
-    if any(b.get(k) is True for k in ("wheelDropLeft", "wheelDropRight")):
-        return "Wheel drop"
-    if any(sensors.get(k) is True for k in CLIFFS):
-        return "Cliff"
-    if require_cliff and any(sensors.get(k) is not False for k in CLIFFS):
-        return "Cliff coverage missing"
-    if any(b.get(k) is True for k in ("bumpLeft", "bumpRight")):
-        return "Bumper contact"
-    if require_bump and any(b.get(k) is not False for k in ("bumpLeft", "bumpRight", "wheelDropLeft", "wheelDropRight")):
-        return "Bumper/wheel-drop coverage missing"
-    if sensors.get("virtualWall") is True:
-        return "Virtual wall"
-    if any((sensors.get("wheelOvercurrents") or {}).get(k) is True for k in ("leftWheel", "rightWheel")):
-        return "Wheel overcurrent"
-    if any((sensors.get("lightBumper") or {}).get(k) is True for k in ("frontLeft", "centerLeft", "centerRight", "frontRight")):
-        return "Front proximity"
-    if any(type(sensors.get(k)) in (int, float) and sensors[k] >= light_limit for k in LIGHTS[1:5]):
-        return "Front proximity signal"
+def hazard(sensors, state, *legacy):
+    state=state or {}
+    if state.get("drivingMode") is False: return "Rover driving mode disabled"
+    if any(state.get(k) is True for k in ("docked","docking","dockAssist")): return "Rover docking or docked"
+    bumps=sensors.get("bumpsAndWheelDrops") or {}
+    if any(bumps.get(k) is True for k in ("wheelDropLeft","wheelDropRight")): return "Wheel drop"
+    if any(sensors.get(k) is True for k in CLIFFS): return "Cliff"
+    if any((sensors.get("wheelOvercurrents") or {}).get(k) is True for k in ("leftWheel","rightWheel")): return "Wheel overcurrent"
     return None
+
+def contact(sensors):
+    bumps=sensors.get("bumpsAndWheelDrops") or {}
+    return any(bumps.get(k) is True for k in ("bumpLeft","bumpRight"))
 
 def motion(d, speed):
     validate(d)
-    speed = max(0, min(150, int(speed)))
-    if not d["clear"] or d["confidence"] < 0.65:
-        return 0, 0, 0
-    v = speed
-    return {"forward": (v,v,0.8), "left": (-v,v,0.45), "right": (v,-v,0.45),
-            "arc_left": (v//3,v,0.65), "arc_right": (v,v//3,0.65),
-            "stop": (0,0,0), "done": (0,0,0)}[d["action"]]
+    v=round(max(0,min(500,int(speed)))*d.get("speed_fraction",.5))
+    t=d.get("duration_seconds",.8)
+    if not d["clear"] or d["action"] in ("stop","done") or not v: return 0,0,0
+    return {"forward":(v,v,t),"reverse":(-v,-v,min(t,.6)),
+            "left":(-v,v,t),"right":(v,-v,t),
+            "arc_left":(v//3,v,t),"arc_right":(v,v//3,t)}[d["action"]]
 
 def integrate(pose, sensors):
     """Incremental OI distance/angle only; never invent position from commands."""

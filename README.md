@@ -31,9 +31,9 @@ The AI owns its nickname: it can propose a new name on any navigation decision, 
 - Relative odometry from reported incremental distanceMm/angleDeg only. Breadcrumbs are session-local, persistent SQLite decision history and observations are tied to rover ID. Not metric mapping, not SLAM, no false position when odometry absent.
 - Web UI: camera, mission, observe/arm/stop, model decision summaries and timing, wheel commands, sensor coverage, session, chat, context, timeline, odometry and persistent recent observations.
 
-## Safety and limitations
+## Driving behavior
 
-The client cannot guarantee a stop across a network partition or process crash. Verify rover-side deadman timeout and physical stop behavior first. Use an enclosed test space; never near stairs, people or pets. The default requires real cliff and bumper/wheel-drop data. Custom rovers without those sensors are intentionally blocked; Turning off the respective sensor requirements in Settings are explicit supervised-test overrides for appropriate flat enclosed setups, not substitutes for sensors. Proximity threshold is a raw sensor signal, not distance; calibrate the proximity threshold in Settings to hardware. There is no blind bump recovery, dock/undock, physical accessory manipulation, audio control, or automatic chat posting. The model observes relevant session activity but local operator goals are the only authority. A 4B VLM is fallible and cannot promise reliable navigation. No autonomous control when MRR refuses it.
+The default speed limit is the rover-advertised maximum (MRR protocol maximum 500 mm/s). The model selects speed and duration per action. Bumper contacts, battery state, proximity signals and missing optional sensors do not latch autonomy off. MRR permissions, explicit rover movement locks, reported cliff/wheel drop/overcurrent, and stale camera or telemetry still prevent motion. The client cannot guarantee a stop across a network partition or process crash; rover-side deadman behavior remains essential. The AI can choose short reverse motions only when it has evidence of a clear rear path. No autonomous docking yet.
 
 ## Testing
 

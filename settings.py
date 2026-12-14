@@ -12,7 +12,7 @@ from PIL import Image
 
 DEFAULTS={
     "mrr_url":"","nickname":"SlopDriver","cookie_user_id":"","admin_token":"",
-    "model":"qwen3-vl:4b-instruct","num_ctx":4096,"max_speed":90,
+    "model":"qwen3-vl:4b-instruct","num_ctx":4096,"max_speed":0,
     "require_cliff":True,"require_bump":True,"light_bump_limit":900,
     "video_mode":"auto","ui_password":"",
 }
@@ -45,7 +45,7 @@ def validate_settings(changes,current):
     if c["cookie_user_id"] and not re.fullmatch(r"cu_[a-f0-9]{32}",c["cookie_user_id"]):
         raise ValueError("Cookie identity must be cu_ followed by 32 lowercase hex characters")
     c["model"]=model_name(c["model"])
-    for k,lo,hi in (("num_ctx",2048,8192),("max_speed",15,150),("light_bump_limit",1,4095)):
+    for k,lo,hi in (("num_ctx",2048,8192),("max_speed",0,500),("light_bump_limit",1,4095)):
         if type(c[k]) is not int or not lo<=c[k]<=hi: raise ValueError(f"{k} must be an integer from {lo} to {hi}")
     for k in ("require_cliff","require_bump"):
         if type(c[k]) is not bool: raise ValueError("Invalid "+k)
@@ -89,6 +89,14 @@ class ModelManager:
         while True:
             await self.refresh()
             await asyncio.sleep(3)
+    async def select(self,name):
+        name=model_name(name)
+        if self.busy: raise ValueError("Finish the model operation first")
+        if not self.installed(name): raise ValueError("Model is not downloaded")
+        info=await self.request("POST","/api/show",{"model":name})
+        if "vision" not in info.get("capabilities",[]): raise ValueError("Choose a model with vision support")
+        await self.d.stop("Model changed")
+        self.d.persist_model(name)
     async def start(self,kind,name):
         if self.busy: raise ValueError("A model operation is already running")
         name=model_name(name)
@@ -106,7 +114,12 @@ class ModelManager:
     async def run(self,kind,name):
         try:
             async with self.inference_lock:
-                if kind=="pull": await self.pull(name)
+                if kind=="pull":
+                    await self.pull(name)
+                    info=await self.request("POST","/api/show",{"model":name})
+                    if "vision" not in info.get("capabilities",[]): raise ValueError("Downloaded, but this model has no vision support")
+                    self.d.persist_model(name)
+                    self.job.update(message="Downloaded and selected")
                 elif kind=="delete":
                     await self.request("DELETE","/api/delete",{"model":name})
                     self.job.update(message="Model removed")

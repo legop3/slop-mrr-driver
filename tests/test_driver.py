@@ -43,7 +43,7 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.d.safety(),"Telemetry stale")
     async def test_reported_unknown_state(self):
         self.d.roverstate={}
-        self.assertEqual(self.d.safety(),"Driving mode unavailable")
+        self.assertIsNone(self.d.safety())
     async def test_rejected_command_disarms(self):
         await self.d.drive(50,50,self.d.epoch)
         cb=self.d.sio.emit.call_args.kwargs["callback"]
