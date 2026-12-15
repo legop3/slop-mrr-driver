@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from unittest.mock import AsyncMock
-from driver import Driver
+from driver import Driver, now
 from player import DEFAULT_MISSION
 class SocialReviewTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -41,6 +41,24 @@ class SocialReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d.chat_sequence-d.reviewed_chat,1)
         self.assertEqual(d.ack.await_count,2)
         self.assertEqual(d.social_status["reviews"],1)
+    async def test_review_cannot_starve_driving(self):
+        d=self.d
+        d.last_review=now()-130
+        d.visual_turns_since_review=0
+        self.assertFalse(d.should_review_social(True))
+        self.assertTrue(d.should_review_social(False))
+        d.visual_turns_since_review=1
+        self.assertTrue(d.should_review_social(True))
+    async def test_stale_review_does_not_send(self):
+        d=self.d
+        async def request(*args,**kwargs):
+            d.epoch+=1
+            return {"message":{"content":json.dumps({"nickname":"Other","communication":"chat","message":"Hello"})}}
+        d.models.request=AsyncMock(side_effect=request)
+        d.ack=AsyncMock()
+        await d.social_review(d.epoch)
+        d.ack.assert_not_awaited()
+        self.assertEqual(d.social_status["stage"],"cancelled")
     async def test_silence_and_explicit_mission(self):
         d=self.d
         d.goal="Inspect the shelf"; d.player.intention="Inspect shelf"

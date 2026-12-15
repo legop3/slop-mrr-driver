@@ -91,6 +91,7 @@ class Driver:
         self.reviewed_chat=0
         self.chat_inbox=collections.deque(maxlen=40)
         self.last_review=None
+        self.visual_turns_since_review=0
         self.social_status={"stage":"idle","decision":None,"results":[],"reviews":0,"error":""}
         self.next_player_turn=0
         self.player_outcome=None
@@ -951,18 +952,19 @@ class Driver:
           "rover_state":{k:state.get(k) for k in ("help","drivingMode","docked","docking","battery","headlightOn")},
           "last_actual_outcome":self.player_outcome,
           "last_social_review":{k:(self.social_status.get("decision") or {}).get(k) for k in ("activity","reason","communication")},
-          "last_social_results":self.social_status.get("results"),
+          "last_social_results":[str(v)[:160] for v in self.social_status.get("results",[])[:2]],
           "dock_experience":{"unintended_returns":self.dock_returns,"recent":list(self.dock_history)[-4:],
                              "current_phase":self.dock_view().get("phase")},
           "last_inference_error":self.ai.get("last_error") if self.ai.get("stage")=="error" else None,
           "session":{"mode":session.get("mode"),"objective":objective,"owns_control":self.permitted(),
                      "turn_deadline":turn.get("deadline"),"can_switch":session.get("canLeaveRover")}}
-        optional={"recent_experiences":[{k:v.get(k) for k in ("control","action","args","intention","result","outcome")} for v in list(self.history)[-3:]],
+        optional={"recent_experiences":[{"control":v.get("control") or v.get("action"),"result":v.get("result"),
+                         "distance_mm":(v.get("outcome") or {}).get("distance_mm"),"heading_change_deg":(v.get("outcome") or {}).get("heading_change_deg")} for v in list(self.history)[-4:]],
           "recent_chat":[{"name":str(v.get("nickname",""))[:40],"text":str(v.get("text",""))[:100]} for v in list(self.chat)[-5:] if isinstance(v,dict)],
           "memory":self.player.notes(5),
           "relative_odometry_mm_deg":self.pose if self.odom else None,
           "other_rovers":[{"id":v.get("id"),"name":v.get("name"),"docked":(v.get("roverState") or {}).get("docked")} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6]}
-        return bounded_context(required,optional,budget=4100)
+        return bounded_context(required,optional,budget=3600)
 
     def ai_status(self):
         data=dict(self.ai)
@@ -1157,14 +1159,22 @@ class Driver:
                 "text":str(message.get("text") or "")[:220],"bot":bool(message.get("bot")),
                 "rover":message.get("roverName")}
     def social_review_context(self,upto):
+        new=[v for n,v in self.chat_inbox if self.reviewed_chat<n<=upto][-12:]
+        new_ids={v.get("id") for v in new if v.get("id")}
+        recent=[v for v in self.chat if isinstance(v,dict) and not v.get("hidden") and v not in new and v.get("id") not in new_ids][-8:]
         return {"identity":self.config["nickname"],"profile":self.player.profile,
                 "intention":self.player.intention,"operator_goal":self.goal,
                 "rover":self.entry().get("name") or self.target,"control_granted":self.permitted(),
                 "last_observation":(self.decision or {}).get("observation"),"last_outcome":self.player_outcome,
-                "recent_chat":[self.chat_context(v) for v in list(self.chat)[-12:] if isinstance(v,dict) and not v.get("hidden")],
-                "new_chat":[self.chat_context(v) for n,v in self.chat_inbox if self.reviewed_chat<n<=upto][-12:],
+                "recent_chat":[self.chat_context(v) for v in recent],
+                "new_chat":[self.chat_context(v) for v in new],
+                "new_message_count":max(0,upto-self.reviewed_chat),
                 "memory":self.player.notes(6),"last_review":self.social_status.get("decision"),
                 "last_communication_results":self.social_status.get("results")}
+    def should_review_social(self,can_drive):
+        if can_drive and self.last_review is not None and self.visual_turns_since_review==0:
+            return False
+        return review_due(now(),self.last_review,self.chat_sequence-self.reviewed_chat)
     async def social_review(self,epoch):
         # Same model and same inference lock as driving. The scheduler never
         # invents speech, changes names, or chooses a route.
@@ -1202,6 +1212,8 @@ class Driver:
             self.social_status.update(stage="error",error=(str(e) or type(e).__name__)[:240])
             self.event("social_review",status="error",error=self.social_status["error"])
         finally:
+            self.last_review=now()
+            self.visual_turns_since_review=0
             if self.social_status["stage"] in ("considering conversation and identity","acting"): self.social_status["stage"]="cancelled"
             if epoch==self.epoch and self.config["run_mode"]=="drive": self.phase="Player observing"
 
@@ -1264,7 +1276,8 @@ class Driver:
                     if self.dock_operation: continue
                     if not prepared and not self.dock_hold and not review_due(now(),self.last_review,self.chat_sequence-self.reviewed_chat): continue
                     if not self.armed or epoch!=self.epoch: continue
-                if mode=="drive" and not self.dock_operation and review_due(now(),self.last_review,self.chat_sequence-self.reviewed_chat):
+                can_drive=bool(prepared and self.armed and self.frame and now()-self.frame_at<=1.5 and not self.safety() and now()>=self.next_player_turn)
+                if mode=="drive" and not self.dock_operation and self.should_review_social(can_drive):
                     self.inference_task=asyncio.create_task(self.social_review(epoch))
                     try: await self.inference_task
                     finally: self.inference_task=None
@@ -1282,6 +1295,7 @@ class Driver:
                 finally: self.inference_task=None
                 if epoch!=self.epoch or self.config["run_mode"]=="paused": continue
                 self.decision=d
+                self.visual_turns_since_review+=1
                 if not self.observe: self.player.remember(d)
                 before=list(self.pose) if self.odom else None
                 bump_before=self.contact_seq

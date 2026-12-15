@@ -60,3 +60,5 @@ The player now assesses visible traversable floor to the left, ahead and right b
 ## Player attention and activity
 
 One LLM has two kinds of turns, scheduled serially: visual driving/interaction and focused conversation/identity reviews. The first review provides an opportunity to choose an identity; later reviews consider new chat or periodically reflect on the ongoing activity. The model can keep its name, stay silent, speak, chat, or change its activity. No canned conversation or forced message. Both turns share a persistent profile, intention and memory. Messages arriving during review remain pending. Travel steps are .35, 1.2 and 3 seconds; turn and reverse durations retain their previous limits. The model receives nominal travel distances at the rover's speed limit, and chooses the extent. Normal MRR permissions and physical command interruption remain in place.
+
+Conversation review has a cooldown measured after completion and leaves at least one visual turn between reviews when driving is available. Old and new chat are supplied without duplicate message text. A late review cannot send messages or change the identity after the operation epoch changes.
