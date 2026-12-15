@@ -22,7 +22,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, R
 from PIL import Image, ImageDraw
 from policy import SCHEMA, hazard, motion, normalize_decision, integrate, contact
 from settings import DEFAULTS, validate_settings, ModelManager
-from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, tool_descriptions, parse_action, PlayerMemory, VisualHistory
+from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, tool_descriptions, parse_action, PlayerMemory, VisualHistory, SOCIAL_SYSTEM, SOCIAL_SCHEMA, parse_social, review_due, movement_options
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("driver")
@@ -87,7 +87,11 @@ class Driver:
         self.contact_active=False
         self.last_chat_sent=0
         self.sent_chat=collections.deque(maxlen=12)
-        self.last_social=0
+        self.chat_sequence=0
+        self.reviewed_chat=0
+        self.chat_inbox=collections.deque(maxlen=40)
+        self.last_review=None
+        self.social_status={"stage":"idle","decision":None,"results":[],"reviews":0,"error":""}
         self.next_player_turn=0
         self.player_outcome=None
         self.player_allowed=[]
@@ -484,7 +488,11 @@ class Driver:
             self.chat.extend(messages[-100:] if isinstance(messages,list) else [])
         @s.on("chat:message")
         async def chat(msg):
-            if isinstance(msg,dict): self.chat.append(msg)
+            if isinstance(msg,dict):
+                self.chat.append(msg)
+                if not msg.get("hidden") and (not msg.get("socketId") or msg.get("socketId")!=(self.session or {}).get("socketId")) and msg.get("nickname")!=self.config["nickname"]:
+                    self.chat_sequence+=1
+                    self.chat_inbox.append((self.chat_sequence,msg))
         @s.on("session:duplicateIdentity")
         async def duplicate(*args):
             self.persist_runtime(auto_connect=False,run_mode="paused")
@@ -937,21 +945,24 @@ class Driver:
         servo=rover.get("cameraServo") or {}
         required={"operator_goal":self.goal[:600],"identity":self.config["nickname"],"intention":self.player.intention,
           "rover":rover.get("name") or self.target,"wheel_speed_limit_mm_s":self.wheel_limit(),
+          "movement_options":movement_options(self.wheel_limit()),"personal_identity":self.player.profile,
           "camera_angle_range":[servo.get("minAngle"),servo.get("maxAngle")],
           "sensors":{k:self.sensors[k] for k in keys if k in self.sensors},
           "rover_state":{k:state.get(k) for k in ("help","drivingMode","docked","docking","battery","headlightOn")},
           "last_actual_outcome":self.player_outcome,
+          "last_social_review":{k:(self.social_status.get("decision") or {}).get(k) for k in ("activity","reason","communication")},
+          "last_social_results":self.social_status.get("results"),
           "dock_experience":{"unintended_returns":self.dock_returns,"recent":list(self.dock_history)[-4:],
                              "current_phase":self.dock_view().get("phase")},
           "last_inference_error":self.ai.get("last_error") if self.ai.get("stage")=="error" else None,
           "session":{"mode":session.get("mode"),"objective":objective,"owns_control":self.permitted(),
                      "turn_deadline":turn.get("deadline"),"can_switch":session.get("canLeaveRover")}}
-        optional={"recent_experiences":[{k:v.get(k) for k in ("action","args","intention","result","outcome")} for v in list(self.history)[-3:]],
+        optional={"recent_experiences":[{k:v.get(k) for k in ("control","action","args","intention","result","outcome")} for v in list(self.history)[-3:]],
           "recent_chat":[{"name":str(v.get("nickname",""))[:40],"text":str(v.get("text",""))[:100]} for v in list(self.chat)[-5:] if isinstance(v,dict)],
           "memory":self.player.notes(5),
           "relative_odometry_mm_deg":self.pose if self.odom else None,
           "other_rovers":[{"id":v.get("id"),"name":v.get("name"),"docked":(v.get("roverState") or {}).get("docked")} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6]}
-        return bounded_context(required,optional,budget=3300)
+        return bounded_context(required,optional,budget=4100)
 
     def ai_status(self):
         data=dict(self.ai)
@@ -1140,6 +1151,60 @@ class Driver:
             return "Requested rover "+rid
         return "Unsupported hardware action"
 
+    @staticmethod
+    def chat_context(message):
+        return {"name":str(message.get("nickname") or "Unknown")[:40],
+                "text":str(message.get("text") or "")[:220],"bot":bool(message.get("bot")),
+                "rover":message.get("roverName")}
+    def social_review_context(self,upto):
+        return {"identity":self.config["nickname"],"profile":self.player.profile,
+                "intention":self.player.intention,"operator_goal":self.goal,
+                "rover":self.entry().get("name") or self.target,"control_granted":self.permitted(),
+                "last_observation":(self.decision or {}).get("observation"),"last_outcome":self.player_outcome,
+                "recent_chat":[self.chat_context(v) for v in list(self.chat)[-12:] if isinstance(v,dict) and not v.get("hidden")],
+                "new_chat":[self.chat_context(v) for n,v in self.chat_inbox if self.reviewed_chat<n<=upto][-12:],
+                "memory":self.player.notes(6),"last_review":self.social_status.get("decision"),
+                "last_communication_results":self.social_status.get("results")}
+    async def social_review(self,epoch):
+        # Same model and same inference lock as driving. The scheduler never
+        # invents speech, changes names, or chooses a route.
+        upto=self.chat_sequence
+        self.last_review=now()
+        self.social_status.update(stage="considering conversation and identity",error="")
+        self.phase="Considering conversation and identity"
+        try:
+            ctx=self.social_review_context(upto)
+            async with self.models.inference_lock:
+                if epoch!=self.epoch or self.config["run_mode"]!="drive" or not self.sio.connected: return
+                response=await self.models.request("POST","/api/chat",{
+                    "model":self.model,"stream":False,"format":SOCIAL_SCHEMA,"keep_alive":"15m",
+                    "options":{"num_ctx":self.ctx,"num_predict":260,"temperature":.55},
+                    "messages":[{"role":"system","content":SOCIAL_SYSTEM},
+                                {"role":"user","content":json.dumps(ctx,ensure_ascii=False,separators=(",",":"))}]},timeout=90)
+            if epoch!=self.epoch or self.config["run_mode"]!="drive" or not self.sio.connected: return
+            if response.get("done_reason")=="length": raise ValueError("Incomplete social decision")
+            decision=parse_social(json.loads(response["message"]["content"]))
+            self.player.reflect(decision,allow_activity=self.goal==DEFAULT_MISSION)
+            self.reviewed_chat=upto
+            results=[]
+            self.social_status.update(stage="acting",decision=decision,results=results,reviews=self.social_status["reviews"]+1)
+            if decision["nickname"]:
+                results.append(await self.social_action({"action":"rename","args":{"text":decision["nickname"]}},epoch))
+            if epoch==self.epoch and decision["communication"]!="none":
+                results.append(await self.social_action({"action":decision["communication"],"args":{"text":decision["message"]}},epoch))
+            if not results: results.append("Chose to listen without sending a message")
+            self.social_status.update(stage="complete",results=results)
+            self.event("social_review",decision=decision,results=results,reviewed_messages=upto)
+        except asyncio.CancelledError:
+            self.social_status["stage"]="cancelled"
+            raise
+        except Exception as e:
+            self.social_status.update(stage="error",error=(str(e) or type(e).__name__)[:240])
+            self.event("social_review",status="error",error=self.social_status["error"])
+        finally:
+            if self.social_status["stage"] in ("considering conversation and identity","acting"): self.social_status["stage"]="cancelled"
+            if epoch==self.epoch and self.config["run_mode"]=="drive": self.phase="Player observing"
+
     async def social_action(self,d,epoch):
         if epoch!=self.epoch or not self.sio.connected or self.config["run_mode"]=="paused": return "Cancelled"
         a=d["action"]; args=d["args"]
@@ -1164,7 +1229,7 @@ class Driver:
 
     def feedback(self,d,before,bump_before,result):
         after=list(self.pose) if self.odom else None
-        outcome={"action":d["action"],"args":d["args"],"result":result,
+        outcome={"action":d["action"],"control":d.get("control"),"args":d["args"],"result":result,
                  "bumper_events_during_action":self.contact_seq-bump_before,
                  "bumper_now":self.sensors.get("bumpsAndWheelDrops")}
         if before is not None and after is not None:
@@ -1173,6 +1238,8 @@ class Driver:
         if d["action"]=="drive" and (d["args"]["left"] or d["args"]["right"]) and outcome.get("distance_mm")==0 and outcome.get("heading_change_deg")==0 and result=="Movement completed":
             outcome["result"]="Movement commanded, but telemetry shows no displacement"
         if d["action"]=="drive":
+            l,r=d["args"]["left"],d["args"]["right"]
+            outcome["nominal_travel_mm"]=round((l+r)/2*d["args"]["seconds"],1)
             self.last_drive_outcome={"control":d.get("control"),"distance_mm":outcome.get("distance_mm"),
                  "heading_change_deg":outcome.get("heading_change_deg"),"result":outcome["result"]}
             self.record_dock_observation()
@@ -1186,23 +1253,30 @@ class Driver:
             if mode=="paused" or self.run_fault or self.models.busy or not self.sio.connected or not self.target: continue
             social=not self.armed and not self.observe and mode=="drive" and not self.permitted()
             if not (self.armed or self.observe or social): continue
-            if now()<self.next_player_turn and not self.dock_operation: continue
-            if social and (not self.models.available or not self.models.installed(self.model) or now()-self.last_social<20): continue
+            if not self.models.available or not self.models.installed(self.model): continue
             epoch=self.epoch
             try:
+                prepared=False
                 if self.armed and self.permitted():
                     prepared=await self.prepare_drive(epoch)
                     # Poll docking until complete before starting a potentially
                     # long model request. Native docking remains rover-owned.
-                    if self.dock_operation or (not prepared and not self.dock_hold): continue
+                    if self.dock_operation: continue
+                    if not prepared and not self.dock_hold and not review_due(now(),self.last_review,self.chat_sequence-self.reviewed_chat): continue
                     if not self.armed or epoch!=self.epoch: continue
+                if mode=="drive" and not self.dock_operation and review_due(now(),self.last_review,self.chat_sequence-self.reviewed_chat):
+                    self.inference_task=asyncio.create_task(self.social_review(epoch))
+                    try: await self.inference_task
+                    finally: self.inference_task=None
+                    continue
+                if social or now()<self.next_player_turn: continue
+                if self.armed and not prepared and not self.dock_hold: continue
                 allowed=self.available_player_tools(social=social)
                 frame=self.frame if self.frame is not None and now()-self.frame_at<=1.5 else None
                 if not frame and not social and not self.dock_hold: 
                     self.phase="Waiting for camera"; continue
                 if not frame or (self.armed and self.safety()):
                     allowed=[k for k in allowed if k!="drive"]
-                if social: self.last_social=now()
                 self.inference_task=asyncio.create_task(self.infer(frame,allowed))
                 try: d=await self.inference_task
                 finally: self.inference_task=None
@@ -1265,7 +1339,7 @@ class Driver:
 
     def status(self):
         s=self.session or {}
-        return {"player":{"intention":self.player.intention,"memory":self.player.notes(20),"last_outcome":self.player_outcome,"dock_experience":{"returns":self.dock_returns,"recent":list(self.dock_history)},"tools":self.player_allowed},"ai":self.ai_status(),"ai_frame_seq":self.ai_frame_seq,"frame_seq":self.frame_seq,"run_mode":self.config["run_mode"],"auto_connect":self.config["auto_connect"],"run_fault":self.run_fault,"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
+        return {"player":{"intention":self.player.intention,"profile":self.player.profile,"social":{**self.social_status,"unread":max(0,self.chat_sequence-self.reviewed_chat)},"memory":self.player.notes(20),"last_outcome":self.player_outcome,"dock_experience":{"returns":self.dock_returns,"recent":list(self.dock_history)},"tools":self.player_allowed},"ai":self.ai_status(),"ai_frame_seq":self.ai_frame_seq,"frame_seq":self.frame_seq,"run_mode":self.config["run_mode"],"auto_connect":self.config["auto_connect"],"run_fault":self.run_fault,"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
           "target":self.target,"permitted":self.permitted(),"safety":self.safety(),"goal":self.goal,
           "media":self.media,"frame_age":round(now()-self.frame_at,2) if self.frame else None,
           "sensor_age":round(now()-self.sensor_at,2) if self.sensor_at else None,"model":self.model,"model_status":self.model_status,

@@ -1,7 +1,7 @@
 import unittest
 import tempfile
 import sqlite3
-from player import parse_action, schema_for, PlayerMemory, VisualHistory, DEFAULT_MISSION
+from player import parse_action, schema_for, PlayerMemory, VisualHistory, DEFAULT_MISSION, parse_social, review_due, movement_options
 class PlayerTests(unittest.TestCase):
     def test_drive_preserves_direction(self):
         d=parse_action({"action":"drive","args":{"left":-300,"right":200,"seconds":1.2}},["drive"],500)
@@ -10,7 +10,7 @@ class PlayerTests(unittest.TestCase):
         for control,pair in (("forward",(275,275)),("left",(-275,275)),("right",(275,-275)),("reverse",(-275,-275))):
             d=parse_action({"action":control,"pace":"normal","step":"normal"},["drive"],500)
             self.assertEqual((d["args"]["left"],d["args"]["right"]),pair)
-            self.assertEqual(d["args"]["seconds"],.8)
+            self.assertEqual(d["args"]["seconds"],1.2 if control=="forward" else .8)
         with self.assertRaises(ValueError): parse_action({"action":"drive","args":{"left":0,"right":0,"seconds":2}},["drive"],500)
         self.assertNotIn("drive",schema_for(["drive","wait"])["properties"]["action"]["enum"])
     def test_visual_assessment_is_retained(self):
@@ -18,6 +18,17 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(d["paths"],{"left":"open","ahead":"blocked","right":"unknown"})
         self.assertEqual(d["reason"],"Wall ahead")
         self.assertEqual(d["control"],"left")
+    def test_attention_and_travel(self):
+        self.assertTrue(review_due(0,None,0))
+        self.assertFalse(review_due(20,0,2))
+        self.assertTrue(review_due(31,0,2))
+        self.assertFalse(review_due(31,0,0))
+        self.assertTrue(review_due(121,0,0))
+        d=parse_action({"action":"forward","pace":"normal","step":"long"},["drive"],500)
+        self.assertEqual(d["args"],{"left":275,"right":275,"seconds":3})
+        self.assertEqual(movement_options(500)["straight_nominal_mm"]["normal"]["long"],825)
+        self.assertEqual(parse_action({"action":"left","pace":"normal","step":"long"},["drive"],500)["args"]["seconds"],2)
+        self.assertEqual(parse_social({"communication":"none","message":"ignore"})["message"],"")
     def test_invalid_commands(self):
         for raw in ({"action":"drive","args":{"left":1}},{"action":"raw","args":{}},{"action":"drive","args":{"left":True,"right":1,"seconds":1}}):
             with self.assertRaises(ValueError): parse_action(raw,["drive"],500)
