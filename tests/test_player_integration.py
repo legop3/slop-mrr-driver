@@ -51,7 +51,10 @@ class PlayerIntegration(unittest.IsolatedAsyncioTestCase):
                     d.http=http
                     d.sio.emit=AsyncMock()
                     action=await d.infer(d.frame,["drive","wait"])
-                    self.assertEqual(len(requests[0]["messages"][-1]["images"]),2)
+                    self.assertEqual(len(requests[0]["messages"][-1]["images"]),1)
+                    self.assertEqual(d.ai_status()["view_count"],2)
+                    import base64
+                    self.assertEqual(base64.b64decode(requests[0]["messages"][-1]["images"][0]),d.ai_frame)
                     self.assertEqual(action["args"]["left"],-125)
                     result=await d.execute(action,d.epoch)
                     sent=[c.args[1]["data"]["driveDirect"] for c in d.sio.emit.call_args_list]

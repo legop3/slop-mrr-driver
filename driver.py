@@ -22,7 +22,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, R
 from PIL import Image, ImageDraw
 from policy import SCHEMA, hazard, motion, normalize_decision, integrate, contact
 from settings import DEFAULTS, validate_settings, ModelManager
-from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, tool_descriptions, parse_action, PlayerMemory, VisualHistory, SOCIAL_SYSTEM, SOCIAL_SCHEMA, parse_social, review_due, movement_options, NavigationExperience, RECONSIDER_SYSTEM
+from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, tool_descriptions, parse_action, PlayerMemory, VisualHistory, SOCIAL_SYSTEM, SOCIAL_SCHEMA, parse_social, review_due, movement_options, NavigationExperience, RECONSIDER_SYSTEM, InferenceBudget
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("driver")
@@ -64,6 +64,29 @@ def bounded_context(required, optional, budget=7800):
                 if len(json.dumps({**out,name:candidate},ensure_ascii=False))<=budget: subset=candidate
             if subset: out[name]=subset
     return out
+def json_size(value):
+    return len(json.dumps(value,ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+def fit_input(required,optional,budget):
+    out=dict(required)
+    for key,value in optional.items():
+        if value is None or value==[] or value=={} or value=="": continue
+        if json_size({**out,key:value})<=budget:
+            out[key]=value
+        elif isinstance(value,list):
+            chosen=[]
+            for item in reversed(value):
+                candidate=[item]+chosen
+                if json_size({**out,key:candidate})<=budget: chosen=candidate
+            if chosen: out[key]=chosen
+    return out
+
+def compact_outcome(v):
+    if not isinstance(v,dict): return None
+    out={k:v[k] for k in ("control","args","distance_mm","heading_change_deg","bumper_events_during_action","returned_to_dock") if v.get(k) is not None}
+    if not out.get("control") and v.get("action"): out["action"]=v["action"]
+    if v.get("result"): out["result"]=str(v["result"])[:100]
+    return out
+
 def jpeg(data):
     with Image.open(io.BytesIO(data)) as im:
         im.thumbnail((640,480))
@@ -84,6 +107,8 @@ class Driver:
         self.history=collections.deque(maxlen=24)
         self.visual=VisualHistory()
         self.navigation=NavigationExperience()
+        self.inference_budget=InferenceBudget()
+        self.inference_retry_at=0
         self.contact_seq=0
         self.contact_active=False
         self.last_chat_sent=0
@@ -186,6 +211,10 @@ class Driver:
         self.model=c["model"]
         self.speed=c["max_speed"]
         self.ctx=c["num_ctx"]
+        if getattr(self,"budget_configuration",None)!=(self.model,self.ctx):
+            self.budget_configuration=(self.model,self.ctx)
+            self.inference_budget.reset()
+            self.inference_retry_at=0
         self.cookie=c["cookie_user_id"] or "cu_"+self.identity
 
     def persist_runtime(self,**changes):
@@ -936,40 +965,61 @@ class Driver:
         if self.goal!=DEFAULT_MISSION: tools.append("done")
         return tools
 
-    def context(self):
+    def context(self,extras=None):
         session=self.session or {}
         rover=self.entry()
         state=self.reported_state()
-        keys=("bumpsAndWheelDrops","wall","virtualWall","cliffLeft","cliffFrontLeft","cliffFrontRight","cliffRight",
-              "wheelOvercurrents","lightBumper","lightBumpLeftSignal","lightBumpFrontLeftSignal","lightBumpCenterLeftSignal",
-              "lightBumpCenterRightSignal","lightBumpFrontRightSignal","lightBumpRightSignal","wheelSpeedsMmPerSecond","stasis")
         objective=session.get("globalObjective")
         if isinstance(objective,dict): objective=objective.get("text")
-        turn=rover.get("turn") or {}
         servo=rover.get("cameraServo") or {}
-        required={"operator_goal":self.goal[:600],"identity":self.config["nickname"],"intention":self.player.intention,
-          "rover":rover.get("name") or self.target,"wheel_speed_limit_mm_s":self.wheel_limit(),
-          "movement_options":movement_options(self.wheel_limit()),"personal_identity":self.player.profile,
-          "camera_angle_range":[servo.get("minAngle"),servo.get("maxAngle")],
-          "sensors":{k:self.sensors[k] for k in keys if k in self.sensors},
-          "rover_state":{k:state.get(k) for k in ("help","drivingMode","docked","docking","battery","headlightOn")},
-          "last_actual_outcome":self.player_outcome,
+        nav=self.navigation.context()
+        budget=self.inference_budget.text_limit(self.ctx)
+        tight=self.inference_budget.compact or self.ctx<4096
+        sensors={}
+        for k in ("bumpsAndWheelDrops","wall","virtualWall","cliffLeft","cliffFrontLeft","cliffFrontRight","cliffRight","wheelOvercurrents","lightBumper"):
+            if k in self.sensors: sensors[k]=self.sensors[k]
+        battery=state.get("battery") or {}
+        dock_recent=[]
+        for v in list(self.dock_history)[-(2 if tight else 3):]:
+            entry={"event":v.get("event")}
+            if v.get("last_drive"): entry["last_drive"]=compact_outcome(v["last_drive"])
+            dock_recent.append(entry)
+        navigation={"reconsidering":nav["reconsidering"],"blocked_waits":nav["blocked_waits"]}
+        if nav["last_failed_drive"]: navigation["last_failed_drive"]=compact_outcome(nav["last_failed_drive"])
+        if nav["last_contact"]:
+            c=nav["last_contact"]
+            navigation["last_contact"]={"wheel_command":c.get("wheel_command"),
+                "bumper":{k:v for k,v in (c.get("bumper") or {}).items() if v is True}}
+        limits=movement_options(self.wheel_limit())
+        limits.pop("straight_nominal_mm",None)
+        required={"operator_goal":self.goal[:(180 if tight else 300)],"identity":self.config["nickname"],
+          "intention":self.player.intention[:100],"rover":str(rover.get("name") or self.target or "")[:60],
+          "movement_options":limits,"sensors":sensors,
+          "rover_state":{k:state[k] for k in ("drivingMode","docked","docking") if k in state},
+          "battery":{k:battery[k] for k in ("percent","critical","needsCharge") if k in battery},
+          "last_actual_outcome":compact_outcome(self.player_outcome),
           "motion_availability":self.safety() or "Controls available",
-          "navigation_experience":self.navigation.context(),
-          "last_social_review":{k:(self.social_status.get("decision") or {}).get(k) for k in ("activity","reason","communication")},
-          "last_social_results":[str(v)[:160] for v in self.social_status.get("results",[])[:2]],
-          "dock_experience":{"unintended_returns":self.dock_returns,"recent":list(self.dock_history)[-4:],
-                             "current_phase":self.dock_view().get("phase")},
-          "last_inference_error":self.ai.get("last_error") if self.ai.get("stage")=="error" else None,
-          "session":{"mode":session.get("mode"),"objective":objective,"owns_control":self.permitted(),
-                     "turn_deadline":turn.get("deadline"),"can_switch":session.get("canLeaveRover")}}
-        optional={"recent_experiences":[{"control":v.get("control") or v.get("action"),"result":v.get("result"),
-                         "distance_mm":(v.get("outcome") or {}).get("distance_mm"),"heading_change_deg":(v.get("outcome") or {}).get("heading_change_deg")} for v in list(self.history)[-4:]],
-          "recent_chat":[{"name":str(v.get("nickname",""))[:40],"text":str(v.get("text",""))[:100]} for v in list(self.chat)[-5:] if isinstance(v,dict)],
-          "memory":self.player.notes(5),
+          "navigation_experience":navigation,
+          "dock_experience":{"unintended_returns":self.dock_returns,"recent":dock_recent,"current_phase":self.dock_view().get("phase")},
+          "session":{"mode":session.get("mode"),"owns_control":self.permitted(),"objective":str(objective or "")[:100]}}
+        if extras: required.update(extras)
+        if servo.get("enabled"): required["camera_angle_range"]=[servo.get("minAngle"),servo.get("maxAngle")]
+        if tight:
+            for key in ("wheelOvercurrents","lightBumper"):
+                if key in sensors and isinstance(sensors[key],dict):
+                    sensors[key]={k:v for k,v in sensors[key].items() if v is True}
+            required["sensor_note"]="Only active flags shown for lightBumper and wheelOvercurrents if present."
+            required["session"]["objective"]=required["session"]["objective"][:60]
+        optional={
+          "recent_drive_attempts":[compact_outcome(v) for v in nav["recent_drive_attempts"][-2:]],
+          "recent_chat":[{"name":str(v.get("nickname") or "")[:32],"text":str(v.get("text") or "")[:80]} for v in list(self.chat)[-4:] if isinstance(v,dict) and not v.get("hidden")],
+          "personal_identity":self.player.profile[:120],
+          "last_social_results":[str(v)[:100] for v in self.social_status.get("results",[])[:2]],
+          "memory":[v[:100] for v in self.player.notes(4)],
+          "light_bumper_signals":{k:self.sensors[k] for k in ("lightBumpLeftSignal","lightBumpFrontLeftSignal","lightBumpCenterLeftSignal","lightBumpCenterRightSignal","lightBumpFrontRightSignal","lightBumpRightSignal") if k in self.sensors},
           "relative_odometry_mm_deg":self.pose if self.odom else None,
-          "other_rovers":[{"id":v.get("id"),"name":v.get("name"),"docked":(v.get("roverState") or {}).get("docked")} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6]}
-        return bounded_context(required,optional,budget=3600)
+          "other_rovers":[{"id":v.get("id"),"name":str(v.get("name") or "")[:40]} for v in session.get("roster",[]) if str(v.get("id"))!=self.target][:6]}
+        return fit_input(required,optional,budget)
 
     def ai_status(self):
         data=dict(self.ai)
@@ -978,6 +1028,7 @@ class Driver:
         data.pop("started",None)
         loaded=next((x for x in self.models.running if x.get("name")==self.model or x.get("model")==self.model),{})
         data["runtime"]={k:loaded.get(k) for k in ("size","size_vram","context_length")}
+        data["budget"]={**self.inference_budget.status(),"configured_context":self.ctx,"text_budget_bytes":self.inference_budget.text_limit(self.ctx)}
         return data
 
     async def infer(self,frame,allowed=None):
@@ -988,7 +1039,6 @@ class Driver:
         try:
             allowed=allowed or self.available_player_tools()
             self.player_allowed=list(allowed)
-            ctx=self.context()
             captured_at=self.frame_at
             reconsider=self.navigation.reconsider and "drive" in allowed and bool(frame)
             self.ai["attention"]="reconsidering a blocked route" if reconsider else "normal activity"
@@ -998,31 +1048,33 @@ class Driver:
                 moved=old_pose is not None and new_pose is not None and (mathdist(old_pose,new_pose)>8 or abs((new_pose[2]-old_pose[2]+180)%360-180)>3)
                 if not moved and (views[0][1]==views[1][1] or (not reconsider and not await asyncio.to_thread(scene_changed,views[0][1],views[1][1]))): views=views[-1:]
             def prepare_images():
-                images=[]; panels=[]
+                panels=[]
                 for i,(stamp,data,pose) in enumerate(views):
                     with Image.open(io.BytesIO(data)) as im:
                         im.thumbnail((640,480) if i==len(views)-1 else (320,240))
                         im=im.convert("RGB")
-                        out=io.BytesIO(); im.save(out,format="JPEG",quality=85)
-                        images.append(base64.b64encode(out.getvalue()).decode())
                         panels.append(im.copy())
-                if not panels: return images,None,None
+                if not panels: return [],None,None
                 sheet=Image.new("RGB",(sum(im.width for im in panels),max(im.height for im in panels)+20),(16,21,28))
                 painter=ImageDraw.Draw(sheet); x=0
                 for i,im in enumerate(panels):
                     sheet.paste(im,(x,20)); painter.text((x+4,3),"CURRENT" if i==len(panels)-1 else "PREVIOUS",fill="white"); x+=im.width
                 out=io.BytesIO(); sheet.save(out,format="JPEG",quality=88)
-                return images,out.getvalue(),list(panels[-1].size)
+                data=out.getvalue()
+                return [base64.b64encode(data).decode()],data,list(panels[-1].size)
             images,preview,dimensions=await asyncio.to_thread(prepare_images)
             self.ai_frame=preview
             self.ai_frame_seq+=1
             self.ai["image_size"]=dimensions
             self.ai["image_count"]=len(images)
-            ctx["camera_views"]=[{"age_seconds":round(max(0,captured_at-v[0]),1),"relative_pose":v[2]} for v in views]
-            ctx["available_tools"]=tool_descriptions(allowed)
+            self.ai["view_count"]=len(views)
+            actions=list(schema_for(allowed)["properties"]["action"]["enum"])
+            extras={"camera_views":[{"panel":"previous left" if i<len(views)-1 else "current right" if len(views)>1 else "current","age_seconds":round(max(0,captured_at-v[0]),1),"relative_pose":v[2]} for i,v in enumerate(views)],"available_tools":actions}
+            ctx=self.context(extras)
             self.last_prompt=ctx
             context_text=json.dumps(ctx,ensure_ascii=False,separators=(",",":"))
             self.ai["input_chars"]=len(context_text)
+            self.ai["input_bytes"]=len(context_text.encode("utf-8"))
             # Previous tool results are structured context, not assistant
             # examples that teach the model to copy an earlier bad action.
             messages=[{"role":"system","content":RECONSIDER_SYSTEM if reconsider else PLAYER_SYSTEM}]
@@ -1065,8 +1117,15 @@ class Driver:
             if timings.get("eval_ms") and timings.get("eval_count"):
                 timings["tokens_per_second"]=round(timings["eval_count"]*1000/timings["eval_ms"],1)
             self.ai["stage"]="validating"
-            if final.get("done_reason")=="length": raise ValueError("Model ran out of output tokens; incomplete action discarded")
+            self.inference_budget.observe(self.ctx,timings.get("prompt_eval_count"),timings.get("eval_count"),timings.get("done_reason"))
+            if final.get("done_reason")=="length":
+                remaining=self.inference_budget.last_remaining
+                if remaining is not None and remaining<=max(0,timings.get("eval_count") or 0)+32:
+                    raise ValueError("Context window exhausted; next request uses compact input")
+                raise ValueError("Model output limit reached; incomplete action discarded")
             decision=parse_action(json.loads(self.ai["output"]),allowed,self.wheel_limit())
+            self.inference_budget.success()
+            self.inference_retry_at=0
             self.ai.update(stage="decision",accepted=self.ai["accepted"]+1)
             self.model_status="ready"
             self.block=""
@@ -1079,7 +1138,9 @@ class Driver:
             error=type(e).__name__+": "+(str(e) or "Model request timed out or failed")
             self.ai.update(stage="error",error=error,last_error=error,rejected=self.ai["rejected"]+1)
             self.model_status=error[:300]
-            self.event("inference_error",error=error[:300],output=self.ai["output"][:1000],timings=self.ai["timings"])
+            delay=self.inference_budget.failure()
+            self.inference_retry_at=now()+delay
+            self.event("inference_error",error=error[:300],output=self.ai["output"][:1000],timings=self.ai["timings"],budget=self.inference_budget.status(),retry_seconds=delay)
             raise RuntimeError(error) from e
         finally:
             self.ai["elapsed_ms"]=round((now()-started)*1000)
@@ -1170,15 +1231,18 @@ class Driver:
         new=[v for n,v in self.chat_inbox if self.reviewed_chat<n<=upto][-12:]
         new_ids={v.get("id") for v in new if v.get("id")}
         recent=[v for v in self.chat if isinstance(v,dict) and not v.get("hidden") and v not in new and v.get("id") not in new_ids][-8:]
-        return {"identity":self.config["nickname"],"profile":self.player.profile,
+        required={"identity":self.config["nickname"],"profile":self.player.profile[:200],
                 "intention":self.player.intention,"operator_goal":self.goal,
                 "rover":self.entry().get("name") or self.target,"control_granted":self.permitted(),
-                "last_observation":(self.decision or {}).get("observation"),"last_outcome":self.player_outcome,
+                "last_observation":(self.decision or {}).get("observation"),"last_outcome":compact_outcome(self.player_outcome),
+                "new_message_count":max(0,upto-self.reviewed_chat)}
+        optional={"new_chat":[self.chat_context(v) for v in new],
                 "recent_chat":[self.chat_context(v) for v in recent],
-                "new_chat":[self.chat_context(v) for v in new],
-                "new_message_count":max(0,upto-self.reviewed_chat),
-                "memory":self.player.notes(6),"last_review":self.social_status.get("decision"),
+                "memory":self.player.notes(4),"last_review":self.social_status.get("decision"),
                 "last_communication_results":self.social_status.get("results")}
+        out=fit_input(required,optional,min(4500,max(1600,self.ctx)))
+        out.setdefault("new_chat",[]); out.setdefault("recent_chat",[])
+        return out
     def should_review_social(self,can_drive):
         if can_drive and self.last_review is not None and self.visual_turns_since_review==0:
             return False
@@ -1200,6 +1264,7 @@ class Driver:
                     "messages":[{"role":"system","content":SOCIAL_SYSTEM},
                                 {"role":"user","content":json.dumps(ctx,ensure_ascii=False,separators=(",",":"))}]},timeout=90)
             if epoch!=self.epoch or self.config["run_mode"]!="drive" or not self.sio.connected: return
+            self.social_status["timings"]={k:response.get(k) for k in ("prompt_eval_count","eval_count","load_duration","done_reason")}
             if response.get("done_reason")=="length": raise ValueError("Incomplete social decision")
             decision=parse_social(json.loads(response["message"]["content"]))
             self.player.reflect(decision,allow_activity=self.goal==DEFAULT_MISSION)
@@ -1290,7 +1355,7 @@ class Driver:
                     try: await self.inference_task
                     finally: self.inference_task=None
                     continue
-                if social or now()<self.next_player_turn: continue
+                if social or now()<self.next_player_turn or now()<self.inference_retry_at: continue
                 if self.armed and not prepared and not self.dock_hold: continue
                 allowed=self.available_player_tools(social=social)
                 frame=self.frame if self.frame is not None and now()-self.frame_at<=1.5 else None

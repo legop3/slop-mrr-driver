@@ -62,6 +62,7 @@ class ModelManager:
         self.error=""
         self.tags=[]
         self.running=[]
+        self.residency=None
         self.job=None
         self.task=None
         self.inference_lock=asyncio.Lock()
@@ -85,6 +86,13 @@ class ModelManager:
             self.tags=tags.get("models",[])
             ps=await self.request("GET","/api/ps")
             self.running=ps.get("models",[])
+            selected=next((x for x in self.running if x.get("name")==self.d.model or x.get("model")==self.d.model),None)
+            resident={"model":self.d.model,"loaded":selected is not None}
+            if selected is not None:
+                resident.update({k:selected.get(k) for k in ("size","size_vram","context_length")})
+            if resident!=self.residency:
+                self.residency=resident
+                self.d.event("model_residency",**resident)
             self.available=True; self.error=""
         except Exception as e:
             self.available=False; self.error=str(e)[:300]
