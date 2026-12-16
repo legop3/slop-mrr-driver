@@ -22,7 +22,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, R
 from PIL import Image, ImageDraw
 from policy import SCHEMA, hazard, motion, normalize_decision, integrate, contact
 from settings import DEFAULTS, validate_settings, ModelManager
-from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, tool_descriptions, parse_action, PlayerMemory, VisualHistory, SOCIAL_SYSTEM, SOCIAL_SCHEMA, parse_social, review_due, movement_options
+from player import DEFAULT_MISSION, PLAYER_SYSTEM, TOOLS, schema_for, tool_descriptions, parse_action, PlayerMemory, VisualHistory, SOCIAL_SYSTEM, SOCIAL_SCHEMA, parse_social, review_due, movement_options, NavigationExperience, RECONSIDER_SYSTEM
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("driver")
@@ -83,6 +83,7 @@ class Driver:
         self.events=collections.deque(maxlen=100)
         self.history=collections.deque(maxlen=24)
         self.visual=VisualHistory()
+        self.navigation=NavigationExperience()
         self.contact_seq=0
         self.contact_active=False
         self.last_chat_sent=0
@@ -438,7 +439,9 @@ class Driver:
                 self.sensor_ts=ts
             self.sensors=data.get("sensors") or {}
             hit=contact(self.sensors)
-            if hit and not self.contact_active: self.contact_seq+=1
+            if hit and not self.contact_active:
+                self.contact_seq+=1
+                self.navigation.contact(now(),self.pose if self.odom else None,self.last_motion,self.sensors.get("bumpsAndWheelDrops"))
             self.contact_active=hit
             self.sensor_at=now()
             p=integrate(self.pose,self.sensors)
@@ -825,7 +828,7 @@ class Driver:
         self.run_id=uuid.uuid4().hex
         self.pose=[0,0,0]; self.trace=[]; self.odom=False
         self.history.clear(); self.decision=None
-        self.visual.clear(); self.contact_seq=0; self.contact_active=False; self.player_outcome=None
+        self.visual.clear(); self.navigation.clear(); self.contact_seq=0; self.contact_active=False; self.player_outcome=None
         self.next_player_turn=0
         self.dock_history.clear(); self.dock_observed=None; self.dock_returns=0; self.last_drive_outcome=None
         self.sensors={}; self.sensor_at=0; self.sensor_ts=None; self.roverstate=None
@@ -951,6 +954,8 @@ class Driver:
           "sensors":{k:self.sensors[k] for k in keys if k in self.sensors},
           "rover_state":{k:state.get(k) for k in ("help","drivingMode","docked","docking","battery","headlightOn")},
           "last_actual_outcome":self.player_outcome,
+          "motion_availability":self.safety() or "Controls available",
+          "navigation_experience":self.navigation.context(),
           "last_social_review":{k:(self.social_status.get("decision") or {}).get(k) for k in ("activity","reason","communication")},
           "last_social_results":[str(v)[:160] for v in self.social_status.get("results",[])[:2]],
           "dock_experience":{"unintended_returns":self.dock_returns,"recent":list(self.dock_history)[-4:],
@@ -985,11 +990,13 @@ class Driver:
             self.player_allowed=list(allowed)
             ctx=self.context()
             captured_at=self.frame_at
-            views=self.visual.choose(captured_at,frame,self.pose if self.odom else None) if frame else []
+            reconsider=self.navigation.reconsider and "drive" in allowed and bool(frame)
+            self.ai["attention"]="reconsidering a blocked route" if reconsider else "normal activity"
+            views=self.visual.choose(captured_at,frame,self.pose if self.odom else None,reconsider=reconsider) if frame else []
             if len(views)==2:
                 old_pose,new_pose=views[0][2],views[1][2]
                 moved=old_pose is not None and new_pose is not None and (mathdist(old_pose,new_pose)>8 or abs((new_pose[2]-old_pose[2]+180)%360-180)>3)
-                if not moved and not await asyncio.to_thread(scene_changed,views[0][1],views[1][1]): views=views[-1:]
+                if not moved and (views[0][1]==views[1][1] or (not reconsider and not await asyncio.to_thread(scene_changed,views[0][1],views[1][1]))): views=views[-1:]
             def prepare_images():
                 images=[]; panels=[]
                 for i,(stamp,data,pose) in enumerate(views):
@@ -1018,7 +1025,7 @@ class Driver:
             self.ai["input_chars"]=len(context_text)
             # Previous tool results are structured context, not assistant
             # examples that teach the model to copy an earlier bad action.
-            messages=[{"role":"system","content":PLAYER_SYSTEM}]
+            messages=[{"role":"system","content":RECONSIDER_SYSTEM if reconsider else PLAYER_SYSTEM}]
             msg={"role":"user","content":context_text}
             if images: msg["images"]=images
             messages.append(msg)
@@ -1098,6 +1105,7 @@ class Driver:
             if contact(self.sensors) and l+r>0:
                 return "Front bumper is pressed; forward command not sent"
             contact_before=self.contact_seq
+            self.visual.mark_motion(self.frame_at,self.frame,self.pose if self.odom else None)
             start=now()
             self.phase="Driving"
             self.ai.update(stage="executing",result=f"Player chose {l} / {r} mm/s for {seconds:.2f} s")
@@ -1321,6 +1329,7 @@ class Driver:
                 if self.dock_returns>dock_before:
                     outcome["result"]="Unintentionally returned to dock, not exploration progress"
                     outcome["returned_to_dock"]=True
+                if not self.observe: self.navigation.record(d,outcome,before,list(self.pose) if self.odom else None)
                 record={**d,"result":outcome["result"],"outcome":outcome,"goal":self.goal}
                 if d["action"]!="switch_rover" or epoch==self.epoch: self.history.append(record)
                 self.ai.update(stage="complete",result=outcome["result"])
@@ -1353,7 +1362,7 @@ class Driver:
 
     def status(self):
         s=self.session or {}
-        return {"player":{"intention":self.player.intention,"profile":self.player.profile,"social":{**self.social_status,"unread":max(0,self.chat_sequence-self.reviewed_chat)},"memory":self.player.notes(20),"last_outcome":self.player_outcome,"dock_experience":{"returns":self.dock_returns,"recent":list(self.dock_history)},"tools":self.player_allowed},"ai":self.ai_status(),"ai_frame_seq":self.ai_frame_seq,"frame_seq":self.frame_seq,"run_mode":self.config["run_mode"],"auto_connect":self.config["auto_connect"],"run_fault":self.run_fault,"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
+        return {"player":{"intention":self.player.intention,"profile":self.player.profile,"social":{**self.social_status,"unread":max(0,self.chat_sequence-self.reviewed_chat)},"memory":self.player.notes(20),"last_outcome":self.player_outcome,"navigation":self.navigation.context(),"dock_experience":{"returns":self.dock_returns,"recent":list(self.dock_history)},"tools":self.player_allowed},"ai":self.ai_status(),"ai_frame_seq":self.ai_frame_seq,"frame_seq":self.frame_seq,"run_mode":self.config["run_mode"],"auto_connect":self.config["auto_connect"],"run_fault":self.run_fault,"docking":self.dock_view(),"dock_operation":self.dock_operation,"dock_error":self.dock_error,"auto_rover":self.auto_rover,"choosing_rover":self.choosing_rover,"selection_reason":self.selection_reason,"wheel_limit":self.wheel_limit(),"nickname":self.config["nickname"],"connected":self.sio.connected,"phase":self.phase,"block":self.block,"armed":self.armed,"observe":self.observe,
           "target":self.target,"permitted":self.permitted(),"safety":self.safety(),"goal":self.goal,
           "media":self.media,"frame_age":round(now()-self.frame_at,2) if self.frame else None,
           "sensor_age":round(now()-self.sensor_at,2) if self.sensor_at else None,"model":self.model,"model_status":self.model_status,

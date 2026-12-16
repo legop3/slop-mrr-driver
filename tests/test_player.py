@@ -1,7 +1,7 @@
 import unittest
 import tempfile
 import sqlite3
-from player import parse_action, schema_for, PlayerMemory, VisualHistory, DEFAULT_MISSION, parse_social, review_due, movement_options
+from player import parse_action, schema_for, PlayerMemory, VisualHistory, DEFAULT_MISSION, parse_social, review_due, movement_options, NavigationExperience, tool_descriptions
 class PlayerTests(unittest.TestCase):
     def test_drive_preserves_direction(self):
         d=parse_action({"action":"drive","args":{"left":-300,"right":200,"seconds":1.2}},["drive"],500)
@@ -57,3 +57,32 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual([x[1] for x in h.choose(4,b"third",[10,0,0])],[b"second",b"third"])
         h.clear()
         self.assertEqual(len(h.choose(5,b"new",None)),1)
+
+    def test_failed_motion_survives_wait_and_chat(self):
+        n=NavigationExperience()
+        n.contact(1,[0,0,0],[125,125],{"bumpLeft":True})
+        n.record({"action":"drive","control":"forward","args":{"left":125,"right":125,"seconds":.35}},
+                 {"result":"Movement interrupted by physical bumper contact","distance_mm":20,"heading_change_deg":0},[0,0,0],[20,0,0])
+        n.record({"action":"chat"},{"result":"Sent"})
+        n.record({"action":"wait","paths":{"left":"blocked","ahead":"blocked","right":"blocked"}},{})
+        self.assertTrue(n.reconsider)
+        self.assertEqual(n.context()["last_failed_drive"]["control"],"forward")
+        n.record({"action":"drive","control":"right"},{"result":"Movement completed","distance_mm":0,"heading_change_deg":-30})
+        self.assertFalse(n.reconsider)
+        self.assertEqual(n.context()["last_failed_drive"]["control"],"forward")
+    def test_blocked_waits_and_distinct_pivot(self):
+        n=NavigationExperience()
+        d={"action":"wait","paths":{"left":"blocked","ahead":"blocked","right":"blocked"}}
+        n.record(d,{})
+        self.assertFalse(n.reconsider)
+        n.record(d,{})
+        self.assertTrue(n.reconsider)
+        self.assertIn("IN PLACE",tool_descriptions(["drive"])["left"])
+        n.clear()
+        self.assertFalse(n.reconsider)
+    def test_reconsider_preserves_prior_motion_image(self):
+        h=VisualHistory()
+        h.mark_motion(1,b"before",[0,0,0])
+        h.add(10,b"wall",[20,0,0])
+        h.choose(10,b"wall",[20,0,0])
+        self.assertEqual([v[1] for v in h.choose(20,b"wall",[20,0,0],True)],[b"before",b"wall"])
