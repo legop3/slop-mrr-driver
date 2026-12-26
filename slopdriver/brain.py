@@ -320,7 +320,7 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
             if seen["goal_in_view"]:
                 x = (seen["bbox_2d"][0] + seen["bbox_2d"][2]) / 2
                 out.append("What your mission needs IS in the picture, " + ("on the left" if x < 350 else "on the right" if x > 650 else "in the middle") +
-                           ". approach drives up to it." )
+                           ". If you are next to it, or can get no closer, the mission is finished: done. Otherwise approach drives up to it.")
             else:
                 out.append("What your mission needs is NOT in the picture. " + seen["doubt"] + " Work out where it could be and go there or look around.")
         out.append("The picture is what you see right now. Decide your next action.")

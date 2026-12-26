@@ -367,8 +367,7 @@ class Agent:
     def _saved_lens(self, rid):
         """Its measured lens, or that of a rover with the same camera.
 
-        Wheels slip on carpet, a turn comes out short, and that looks just like a
-        wider lens. So one good measurement counts for all rovers with that camera.
+        A new rover then sees right from the start, without measuring first.
         """
         info = next((r for r in self.mrr.roster if str(r.get("id")) == rid), {})
         # Nothing names the camera, but rovers built alike have the same tilt hardware.
@@ -842,11 +841,11 @@ class Agent:
         a = d["act"]
         if a in ("go", "approach", "push"):
             bearing, dist = self.lens.floor_point(d["x"] / 1000, d["y"] / 1000, self._aspect())
-            if a == "approach":
+            if a == "approach" and dist < 4:
                 # Remember where the thing itself is, so it can be found again after a detour.
-                guess = min(dist, 5)
-                self.place.landmark(d["to"], pose[0] + guess * math.cos(angle_of(pose, bearing)),
-                                    pose[1] + guess * math.sin(angle_of(pose, bearing)))
+                # Not if it hangs or stands on something: the floor says nothing about its distance then.
+                self.place.landmark(d["to"], pose[0] + dist * math.cos(angle_of(pose, bearing)),
+                                    pose[1] + dist * math.sin(angle_of(pose, bearing)))
             in_path = self._first_hit(pose, bearing, dist, {"approach": .3, "push": .12}.get(a, 0))
             if a == "push" and in_path:
                 if in_path[0] < dist + CAMERA_AHEAD - .1:

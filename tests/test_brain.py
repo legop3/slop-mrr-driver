@@ -95,3 +95,9 @@ def test_past_sights_and_notes_stay_out_of_the_driving_prompt():
 def test_headlight_only_offers_a_change():
     on = lambda lit: brain.schema(["headlight"], lit=lit)["anyOf"][0]["properties"]["on"]
     assert on(True) == {"const": False} and on(False) == {"const": True} and on(None) == {"type": "boolean"}
+
+
+def test_told_when_the_goal_is_as_near_as_it_gets():
+    text = brain.situation(mission="find the sign", name="Logan", history=[], chat=[], sensors=[], place=[], battery="",
+                           seen={"goal_in_view": True, "doubt": "", "bbox_2d": [400, 100, 600, 200]})
+    assert "can get no closer, the mission is finished: done" in text
