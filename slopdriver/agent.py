@@ -15,7 +15,7 @@ from collections import Counter, deque
 from PIL import Image, ImageDraw, ImageStat
 
 from . import brain, photos
-from .geometry import Lens, footprint, floor_scores, lens_scores, settled
+from .geometry import Lens, footprint, floor_scores, lens_scores, own_body, settled, upright_edges
 from .llm import LLM
 from .mrr import MRR
 from .pilot import Move, Pilot
@@ -61,6 +61,7 @@ class Agent:
         self.name_from = 15
         self.lens_locked, self.lens_tries = False, 0
         self.floor_drives, self.floor_locked, self.floor_from = deque(maxlen=40), False, None
+        self.body, self.body_views, self.body_from = None, [], None       # outline of its own bars in the picture
         self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
         self.left_dock_at = None
@@ -352,6 +353,7 @@ class Agent:
         self._new_place()
         if rid:
             saved = json.loads(self.store.get("lens:" + rid) or "null")
+            self.body, self.body_views, self.body_from = json.loads(self.store.get("body:" + rid) or "null"), [], None
             self.lens_turns.clear()
             self.lens_locked = bool(saved and saved[2:])
             floor = json.loads(self.store.get("floor:" + rid) or "null")
@@ -689,7 +691,7 @@ class Agent:
         # target picked while rolling still lands on the right spot.
         pose = self.odo.pose if scan else self.odo.at(self.mrr.frame_at - .15)
         views = [f"{k} = {direction(math.degrees(h - pose[2]))}" for k, h in headings.items()] if scan else None
-        pictures = [(f"VIEW {caption}:", scan[k][0]) for k, caption in zip(scan, views)] if scan else [("", await asyncio.to_thread(resize, jpeg, 960))]
+        pictures = [(f"VIEW {caption}:", scan[k][0]) for k, caption in zip(scan, views)] if scan else [("", await asyncio.to_thread(resize, jpeg, 960, self.body))]
         if scan:
             jpeg = await asyncio.to_thread(contact_sheet, scan)     # for people to look at
         rolling, began, seen = self.pilot.move, time.monotonic(), None
@@ -951,7 +953,7 @@ class Agent:
                 await self._settle()
             if epoch != self.epoch:
                 return
-            shots.append((await asyncio.to_thread(resize, self.mrr.frame, width), self.odo.heading))
+            shots.append((await asyncio.to_thread(resize, self.mrr.frame, width, self.body), self.odo.heading))
         entry["result"] = "saw every direction"
         self.looked.append(self.odo.pose[:2])
         for _, h in shots:
@@ -1063,7 +1065,7 @@ class Agent:
         if self.mrr.docked():
             return ""
         await self._settle()
-        picture = await asyncio.to_thread(resize, self.mrr.frame, 960)
+        picture = await asyncio.to_thread(resize, self.mrr.frame, 960, self.body)
         d = json.loads(await self.llm.see(brain.EYES, brain.check(self.cfg["mission_goal"], list(self.hints), self._robots_in_mission()),
                                           [("", picture)], brain.CHECK_SCHEMA, 80, .1))
         if not d["is_goal"]:
@@ -1096,6 +1098,24 @@ class Agent:
             await asyncio.sleep(.1)
             with contextlib.suppress(OSError):
                 await self._learn_floor_once()
+                await self._learn_body()
+
+    async def _learn_body(self):
+        """Find its own bars in the picture: what stays put wherever it goes. Pictures for the model leave them out."""
+        m, here = self.mrr, self.odo.pose
+        if self.body or not m.rover or not m.frame or not self.levelled or not m.can_move() or not m.seeing() or self.phase == "Look up":
+            return
+        if self.body_from and math.dist(self.body_from[:2], here[:2]) < .3 and abs(self.body_from[2] - here[2]) < .5:
+            return
+        self.body_from, rid = here, m.rover
+        self.body_views.append(await asyncio.to_thread(upright_edges, m.frame))
+        if len(self.body_views) < 20 or rid != m.rover:
+            return
+        self.body = await asyncio.to_thread(own_body, self.body_views)
+        self.body_views = []
+        self.store.put("body:" + rid, json.dumps(self.body))
+        found = [side for side, line in zip(("left", "right"), self.body) if line]
+        self.event("camera", text="Found its own bars in the picture: " + (" and ".join(found) or "none"))
 
     async def _learn_floor_once(self):
         m, move, rid = self.mrr, self.pilot.move, self.mrr.rover
@@ -1145,7 +1165,7 @@ class Agent:
                     "landmarks": {k: (round(v[0], 2), round(v[1], 2)) for k, v in self.place.landmarks.items()}},
             "sensors": m.sensors, "robots": self._roster(), "tally": dict(self.tally),
             "travelled": round(self.odo.travelled, 1), "odometry": self.odo.source,
-            "lens": {"hfov": self.lens.hfov, "model": self.lens.model, "measured": self.lens_locked, "height_cm": round(self.lens.height * 100), "tilt": self.lens.pitch, "height_measured": self.floor_locked},
+            "lens": {"hfov": self.lens.hfov, "model": self.lens.model, "measured": self.lens_locked, "height_cm": round(self.lens.height * 100), "tilt": self.lens.pitch, "height_measured": self.floor_locked, "body": self.body},
             "llm": {"recent": [round(v, 1) for v in self.seconds], "state": self.llm.state, "detail": self.llm.detail, "progress": self.llm.progress, "model": self.llm.model,
                     **self.llm.last, "average": round(sum(self.seconds) / len(self.seconds), 2) if self.seconds else None},
             "chat": [{"name": v["name"], "text": v["text"], "mine": v["mine"]} for v in list(m.chat)[-30:]],
@@ -1157,12 +1177,21 @@ def angle_of(pose, bearing):
     return pose[2] + math.radians(bearing)
 
 
-def resize(jpeg, width):
-    """The model points far more accurately in a larger picture, even an enlarged one."""
+def resize(jpeg, width, body=None):
+    """The model points far more accurately in a larger picture, even an enlarged one.
+
+    Its own bars are blacked out: it took them for robots, people and plushies,
+    in 10 of 45 things listed, and in none with them gone.
+    """
     with Image.open(io.BytesIO(jpeg)) as im:
         size = width, round(width * im.height / im.width)
         out = io.BytesIO()
-        im.convert("RGB").resize(size, Image.LANCZOS).save(out, "JPEG", quality=90)
+        im = im.convert("RGB").resize(size, Image.LANCZOS)
+        for line, edge in zip(body or (), (0, size[0])):
+            if line:
+                rows = [(abs(edge - x * size[0]), y * size[1] / (len(line) - 1)) for y, x in enumerate(line)]
+                ImageDraw.Draw(im).polygon([(edge, 0), *rows, (edge, size[1])], fill="black")
+        im.save(out, "JPEG", quality=90)
     return out.getvalue()
 
 

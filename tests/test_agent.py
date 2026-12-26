@@ -472,3 +472,10 @@ def test_only_drives_roombas(agent, monkeypatch):
     m.rover, m.sensors = "WALL-E", {**m.sensors, "encoderCountsLeft": 0, "encoderCountsRight": 0}
     m.check_senses()
     assert m.roomba("WALL-E")
+
+
+def test_own_bars_are_blacked_out():
+    out = io.BytesIO()
+    Image.new("RGB", (640, 480), "white").save(out, "JPEG")
+    im = Image.open(io.BytesIO(resize(out.getvalue(), 960, [[.2, .2, .2], None])))
+    assert im.getpixel((80, 300))[0] < 20 and im.getpixel((400, 300))[0] > 235 and im.getpixel((950, 300))[0] > 235

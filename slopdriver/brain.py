@@ -33,7 +33,7 @@ HOW TO DRIVE
 - wait: stay still, when there is a reason.
 
 DRIVING SENSE
-- Objects that stay in the same place in every picture (padded arms at the sides, a bumper or fender at the bottom) are your own body. Ignore them.
+- Objects that stay in the same place in every picture (padded arms at the sides, a bumper or fender at the bottom) are your own body. Ignore them. They may be blacked out.
 - Mirrors and photos are not openings. Table and chair legs block you even if the gap looks open.
 - If a wall or a thing fills most of the picture, it is right in front of you: do not go, turn.
 - After a bump the way ahead is blocked: back up, turn well away and take a different route. Do not just try the other side of the same thing. Never repeat what just failed.

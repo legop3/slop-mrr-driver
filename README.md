@@ -87,6 +87,8 @@ Rovers have very different lenses. The driver measures the lens by itself: when 
 
 The camera is levelled whenever it takes over a rover, because whoever drove before may have left it tilted.
 
+It also finds the padded bars at the sides of its own picture, whatever their colour: they are the only thing whose edges stay in the same place wherever it drives. After 20 pictures from different spots their outline is saved per rover, and they are blacked out in what the model gets. Before that it took them for people, robots and plushies. Pictures in chat still show them.
+
 Bumper or cliff sensors that are permanently on are detected and ignored once the rover has moved 25 cm with them still on. The dashboard lists them.
 
 ## Settings worth knowing

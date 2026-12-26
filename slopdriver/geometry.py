@@ -161,6 +161,43 @@ def _texture(jpeg, width=240):
         return np.asarray(im, np.float32) - np.asarray(im.filter(ImageFilter.GaussianBlur(9)), np.float32)
 
 
+def upright_edges(jpeg, size=(160, 120)):
+    """How upright the edge at each spot of one picture is, 0..1, hardly minding contrast or which side is brighter."""
+    with Image.open(io.BytesIO(jpeg)) as im:
+        a = np.asarray(im.convert("L").resize(size).filter(ImageFilter.GaussianBlur(1)), float)
+    gy, gx = np.gradient(a)
+    return np.abs(gx) / (np.hypot(gx, gy) + 2)
+
+
+def own_body(edges, steady=.63):
+    """The outline of the bars or arms at the sides of the picture, from pictures taken all over the place.
+
+    Colour and light on them change, plain floor looks the same everywhere, but
+    only the rover's own body has its edges in the same place every time.
+    Returns [left, right]: how far each reaches in, 0..1, from top to bottom; None for a side without any.
+    """
+    mean = sum(edges) / len(edges)            # real bars reach about .8, a place without any .45
+    h, w = mean.shape
+    rows, sides = np.arange(h), []
+    for m in (mean, mean[:, ::-1]):
+        m = m[:, 2:int(w * .35)]
+        best, back = m[0], []
+        for y in range(1, h):                       # the best unbroken line from top to bottom
+            options = np.stack([np.pad(best, 2, constant_values=-9)[k:k + m.shape[1]] for k in range(5)])
+            back.append(options.argmax(0) - 2)
+            best = options.max(0) + m[y]
+        path = [int(best.argmax())]
+        for step in back[::-1]:
+            path.append(path[-1] + int(step[path[-1]]))
+        path = np.array(path[::-1])
+        if np.median(m[rows, path]) < steady:
+            sides.append(None)
+            continue
+        smooth = [np.median(path[max(0, y - 3):y + 4]) for y in rows]
+        sides.append([round(float(x + 3) / w, 3) for x in smooth])
+    return sides
+
+
 def floor_scores(before, after, forward, turned, lens):
     """Evidence about how high the camera sits and how it is tilted, from one short straight drive.
 

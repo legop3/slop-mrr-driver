@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from slopdriver.geometry import Lens, best_fit, footprint, floor_scores, lens_scores, settled
+from slopdriver.geometry import best_fit, floor_scores, footprint, Lens, lens_scores, own_body, settled, upright_edges
 
 
 def test_straight_ahead_and_sides():
@@ -104,3 +104,24 @@ def test_pixels_undo_rays():
         x, y = np.array([.2, .5, .8]), np.array([.7, .6, .9])
         bx, by = lens.pixels(*lens.rays(x, y, 4 / 3), 4 / 3)
         assert np.allclose(bx, x) and np.allclose(by, y)
+
+
+def room(rng, bars=True):
+    """Random things in different light, with the rover's bars in front of them."""
+    a = np.asarray(Image.fromarray(rng.integers(0, 255, (9, 12), np.uint8)).resize((320, 240), Image.BICUBIC)).copy()
+    a = np.roll(a, rng.integers(0, 320), 1)
+    if bars:
+        light = int(rng.integers(60, 200))
+        for y in range(240):
+            a[y, :50 + y // 12] = light
+            a[y, 265 - y // 20:] = light + 20
+    b = io.BytesIO()
+    Image.fromarray(a).save(b, "JPEG")
+    return b.getvalue()
+
+
+def test_own_bars_are_found_and_nothing_else():
+    rng = np.random.default_rng(3)
+    left, right = own_body([upright_edges(room(rng)) for _ in range(20)])
+    assert abs(left[60] - 60 / 320) < .03 and abs(right[60] - 61 / 320) < .03
+    assert own_body([upright_edges(room(rng, False)) for _ in range(20)]) == [None, None]
