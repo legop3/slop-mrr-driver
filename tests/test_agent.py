@@ -499,3 +499,13 @@ def test_marks_belong_to_the_picture_they_are_shown_on(agent):
     agent._show(b"ceiling")
     assert dict(agent.pictures)[first["id"]] == b"one" and first["marks"] == [["couch", [1, 2, 3, 4], ""]] and first["dot"] == [500, 600]
     assert agent.shown["id"] == first["id"] + 1 and not agent.shown["marks"] and agent.shown["dot"] is None
+
+
+def test_it_knows_how_long_it_has_been_at_it(agent):
+    d = {"act": "go", "to": "stairs", "x": 1, "y": 600, "plan": "", "see": ""}
+    for _ in range(12):
+        agent._record(d, "not driven: cardboard box is in the way there, you are too wide to pass.")
+    text = " ".join(agent._so_far())
+    assert "12 actions" in text and "cardboard box 12 times" in text
+    agent.new_mission("another")
+    assert not agent._so_far()

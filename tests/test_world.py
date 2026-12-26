@@ -85,3 +85,16 @@ def test_a_new_sighting_replaces_the_old_one():
     p.see_things([("bag", [(1, 0)], 0), ("box", [(3, 0)], 0)])
     p.see_things([("blue bag", [(1.3, .2)], 1)])
     assert [t[0] for t in p.things] == ["box", "blue bag"]
+
+
+def test_recall_tells_only_what_is_outside_the_picture():
+    p = Place()
+    for _ in range(2):
+        p.see_things([("Couch", [(0, 2)], 0), ("Door", [(3, 0)], 0)])
+    p.see_things([("Ghost", [(-2, 0)], 0)])
+    text = " ".join(p.recall((0, 0, 0), 65))
+    assert "couch 90 degrees to your left, 2 m" in text and "door" not in text and "ghost" not in text
+    p.spins.append((0, 0, [(0, "a wall"), (math.pi, "metal stairs")]))
+    text = " ".join(p.recall((0, 0, 0), 65))
+    assert "directly behind you: metal stairs" in text and "a wall" not in text
+    assert "metal stairs" not in " ".join(p.recall((0, 0, math.pi), 65))

@@ -30,8 +30,8 @@ def test_looking_is_asked_without_history():
 
 
 def test_approach_uses_the_box_from_the_look():
-    seen = {"doubt": "a ball", "goal_in_view": True, "bbox_2d": [0, 0, 100, 600]}
-    d = brain.parse('{"things": [{"label": "ball", "bbox_2d": [0, 0, 99, 600]}], "plan": "p", "act": "approach"}', ["approach"], seen=seen)
+    seen = {"doubt": "a ball", "goal_in_view": True, "bbox_2d": [0, 0, 100, 600], "things": [{"label": "ball", "bbox_2d": [0, 0, 99, 600]}]}
+    d = brain.parse('{"plan": "p", "act": "approach"}', ["approach"], seen=seen)
     assert (d["x"], d["y"], d["see"]) == (50, 600, "ball")
 
 
@@ -101,3 +101,9 @@ def test_told_when_the_goal_is_as_near_as_it_gets():
     text = brain.situation(mission="find the sign", name="Logan", history=[], chat=[], sensors=[], place=[], battery="",
                            seen={"goal_in_view": True, "doubt": "", "bbox_2d": [400, 100, 600, 200]})
     assert "can get no closer, the mission is finished: done" in text
+
+
+def test_looking_knows_nothing_of_the_past_and_deciding_lists_nothing():
+    assert "Mission" not in brain.eyes("") and set(brain.eyes_schema("")["properties"]) == {"things"}
+    assert all("things" in o["properties"] for o in brain.eyes_schema("find it")["anyOf"])
+    assert all("things" not in o["properties"] for o in brain.schema(["go", "turn_left"])["anyOf"])

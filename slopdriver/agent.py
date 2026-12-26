@@ -46,7 +46,8 @@ class Agent:
         self.mrr.on_sensors = self._sensors
         self.mrr.on_permission_lost = self._permission_lost
         self.phase, self.problem = "starting", ""
-        self.history = deque(maxlen=7)
+        self.history = deque(maxlen=10)
+        self.effort = Counter()               # since the mission began: actions, and what got in the way
         self.decision, self.decisions, self.ai_text = None, 0, ""
         self.shown, self.pictures = {"id": 0, "marks": [], "dot": None}, deque(maxlen=5)
         self.scan = None                      # {letter: (jpeg, world heading)}
@@ -141,6 +142,7 @@ class Agent:
         self.hints.clear()
         self.hint_from = {}
         self.history.clear()
+        self.effort.clear()
         self.place.landmarks.pop(brain.GOAL, None)
         self.epoch += 1
 
@@ -585,10 +587,23 @@ class Agent:
             # Choosing between views is about the pictures. History only makes it see what it hoped for.
             return brain.situation(mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=[], chat=[],
                                    hints=list(self.hints), sensors=out, place=self.place.describe(pose), battery="", views=views, robots=self._robots_in_mission())
+        extra += self._so_far()
         self.chat_seen = m.chat_seq
         return brain.situation(
             mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h,
-            chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
+            chat=self._chat(), sensors=out, place=self.place.describe(pose) + self.place.recall(pose, half), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
+
+    def _so_far(self):
+        """The longer story its last few actions don't show."""
+        e, out = self.effort, []
+        if e["total"] > len(self.history):
+            minutes = round((time.monotonic() - self.mission_since) / 60)
+            out.append((f"You have been on this mission for {minutes} minutes: " if self.cfg["mission_goal"] and minutes else "So far: ") +
+                       f"{e['total']} actions, {e['did look_around']} of them full circles.")
+        often = [f"{k[3:]} {n} times" for k, n in e.most_common() if k.startswith("by ") and n > 2][:3]
+        if often:
+            out.append("What kept you from getting through: " + ", ".join(often) + ". Another way round, or somewhere else, may work better.")
+        return out
 
     # ---- the loop ----------------------------------------------------------
     async def _drive(self):
@@ -714,15 +729,19 @@ class Agent:
             jpeg = await asyncio.to_thread(contact_sheet, scan)     # for people to look at
         rolling, began, seen = self.pilot.move, time.monotonic(), None
         self.phase = "Driving and thinking" if rolling else "Thinking"
-        if self.cfg["mission_goal"] and not scan and not self.mrr.docked():
-            seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(self.cfg["mission_goal"], self._robots_in_mission()), pictures, brain.EYES_SCHEMA, 130, .1))
+        if not scan and not self.mrr.docked():
+            mission = self.cfg["mission_goal"]
+            seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(mission, self._robots_in_mission()), pictures, brain.eyes_schema(mission), 330, .1))
             if epoch != self.epoch:
                 return
             actions = self.actions()            # it may have hit something meanwhile
+            spot = self.place.landmarks.get(brain.GOAL)
+            if spot and seen.get("goal_in_view") is False and math.dist(spot[:2], pose[:2]) < 1:
+                self.place.landmarks.pop(brain.GOAL)            # it went there, and that was not it
         replying = self._addressed()
         talk = replying or time.monotonic() - self.last_said > self._chattiness()
         text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
-        shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"))
+        shape = brain.schema(actions, list(headings), seen and seen.get("goal_in_view"), talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"))
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
         self.sights.append(d["see"][:120])
@@ -738,6 +757,8 @@ class Agent:
         if not scan:
             self.place.looked(pose)
             self._note_things(d, pose)
+        elif d.get("views"):
+            self.place.spins.append((*pose[:2], [(headings[k], v) for k, v in d["views"].items()]))
         self.decision, self.decisions = {**d, "did": brain.describe_action(d), "options": actions, "seconds": round(took, 1)}, self.decisions + 1
         self.ai_text = text
         self._show(jpeg if scan else pictures[0][1], d)
@@ -768,6 +789,11 @@ class Agent:
         pose = pose or self.odo.pose
         entry = {"did": brain.describe_action(d), "result": result, "plan": d["plan"], "pose": (pose[0], pose[1])}
         self.history.append(entry)
+        self.effort["did " + d["act"]] += 1
+        self.effort["total"] += 1
+        blocker = re.match(r"not driven: (.+?) is in the way", result)
+        if blocker or d.get("short"):
+            self.effort["by " + (blocker[1] if blocker else d["short"]).lower()] += 1
         self.tally["refused"] += result.startswith("not driven")
         self.event("decision", see=d["see"], plan=d["plan"], did=entry["did"], result=result,
                    seconds=round(self.seconds[-1], 2) if self.seconds else None)
