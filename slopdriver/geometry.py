@@ -39,6 +39,24 @@ class Lens:
         return math.degrees(math.atan2(-right, fwd)), distance
 
 
+def blocked_after(lens, box, target, aspect, half=.2):
+    """How far the rover can go toward a floor spot before a boxed thing is in its way, in metres.
+
+    box is x1, y1, x2, y2 and target x, y, all 0..1. half is half the rover's
+    width with a little room. inf when the thing stands clear of the path.
+    """
+    bearing, reach = lens.floor_point(*target, aspect)
+    first, (x1, y1, x2, y2) = math.inf, box
+    for i in range(17):
+        b, d = lens.floor_point(x1 + (x2 - x1) * i / 16, max(y1, y2), aspect)
+        if math.isfinite(d):
+            off = math.radians(b - bearing)
+            along = d * math.cos(off)
+            if 0 < along < reach + half and abs(d * math.sin(off)) < half:
+                first = min(first, along)
+    return first
+
+
 def _gray(jpeg, width=160):
     with Image.open(io.BytesIO(jpeg)) as im:
         im = im.convert("L")

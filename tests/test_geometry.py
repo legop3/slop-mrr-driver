@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from slopdriver.geometry import Lens, fit_lens
+from slopdriver.geometry import Lens, blocked_after, fit_lens
 
 
 def test_straight_ahead_and_sides():
@@ -60,3 +60,12 @@ def test_blank_wall_measures_nothing():
     Image.new("L", (320, 240), 128).save(b, "JPEG")
     assert fit_lens(b.getvalue(), b.getvalue(), 20) is None
     assert fit_lens(b.getvalue(), b.getvalue(), 90) is None
+
+
+def test_how_far_until_something_is_in_the_way():
+    lens, aspect = Lens(110, "pinhole", .2), 4 / 3
+    path = (.5, .6)
+    assert blocked_after(lens, (.4, .3, .6, .7), path, aspect) < 1                # straight in front
+    assert blocked_after(lens, (.0, .3, .1, .7), path, aspect) == math.inf        # far off to the side
+    assert blocked_after(lens, (.4, .3, .6, .54), path, aspect) == math.inf       # well behind the spot
+    assert blocked_after(lens, (.4, .1, .6, .4), path, aspect) == math.inf            # not on the floor

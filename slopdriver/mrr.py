@@ -34,13 +34,13 @@ class MRR:
         self.sio = socketio.AsyncClient(reconnection=False, request_timeout=8)
         self.on_sensors = self.on_assignment = lambda *a: None
         self.on_permission_lost = None
-        self.rover = None
+        self.rover, self.chat_seq = None, 0
         self._clear()
         self._bind()
 
     def _clear(self):
         self.session, self.rev = None, None
-        self.chat, self.chat_seq = deque(maxlen=60), 0
+        self.chat = deque(maxlen=60)          # chat_seq keeps counting across reconnects
         self._forget_rover()
 
     def _forget_rover(self):

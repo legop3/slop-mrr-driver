@@ -50,11 +50,17 @@ Code does four things:
 
 Docking is the rover's own homing, which is unreliable, so it is a last resort: offered only when the battery is low or someone asks for it.
 
+People in chat can give it missions by name ("slop, go find the fish") and cancel them ("slop, stop that"). They can't replace a mission set in the dashboard, and it gives up on a chat mission after ten minutes. Turn this off in Settings.
+
+It can add a camera picture to a chat message, and does when it finishes a mission. Pictures go to [Litterbox](https://litterbox.catbox.moe), a free public host: anyone with the link can see them, and they are deleted after 3 days. Turn this off in Settings.
+
+Before each move to a spot, the model also boxes the obstacle nearest the path. If the rover is too wide to pass, it stops short of the thing or the model has to pick again.
+
 A mission only ends when a second, separate look at the picture agrees that the goal is there and close. That suits "find" and "go to" missions; clear open-ended ones yourself. A move that would run straight back into something it just hit is refused, and the model is told why. When the touchless bumper senses something in front, the rover slows down.
 
 ### Camera
 
-Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. After three usable turns the result is saved per rover. Until then it assumes 110 degrees. Set the camera height in Settings if it isn't about 20 cm: too low and it stops short of things, too high and it drives into them.
+Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. Once four measurements agree, the result is saved per rover and kept. Until then it assumes 110 degrees. Set the camera height in Settings if it isn't about 20 cm: too low and it stops short of things, too high and it drives into them.
 
 Bumper or cliff sensors that are permanently on are detected and ignored once the rover has moved 25 cm with them still on. The dashboard lists them.
 
@@ -90,4 +96,5 @@ python -m pytest
 | `slopdriver/world.py` | Odometry, trail, bumps, noted things |
 | `slopdriver/geometry.py` | Pixel to floor position, lens measurement |
 | `slopdriver/mrr.py` | MRR connection, camera, chat, commands |
+| `slopdriver/photos.py` | Shares a camera picture as a link |
 | `slopdriver/llm.py` | Model download, llama-server, requests |

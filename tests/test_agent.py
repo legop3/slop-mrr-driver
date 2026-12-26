@@ -5,7 +5,7 @@ import json
 import pytest
 from PIL import Image
 
-from slopdriver.agent import Agent, contact_sheet, resize
+from slopdriver.agent import Agent, agree, contact_sheet, resize
 from slopdriver.store import Store
 
 
@@ -162,3 +162,77 @@ def test_turns_away_after_backing_off_a_bump(agent):
     agent.history[0]["result"] = "drove 0.1 m, then bumped into something on your front"
     acts = agent.actions()
     assert "go" not in acts and "approach" not in acts and "turn_left" in acts
+
+
+def test_lens_settles_only_when_measurements_agree():
+    f = "fisheye"
+    assert agree([(143, f), (173, f), (146, f)]) is None
+    assert agree([(143, f), (173, f), (146, f), (149, f), (60, "pinhole"), (146, f)]) == (146, f)
+
+
+def ask(agent, monkeypatch, text, kind="mission", mission="Find the fish", name="Ann"):
+    asked = []
+
+    async def see(*a):
+        asked.append(a)
+        return json.dumps({"kind": kind, "mission": mission, "say": "on it"})
+
+    async def say(*_):
+        pass
+    monkeypatch.setattr(agent.llm, "see", see)
+    monkeypatch.setattr(agent, "_say", say)
+    agent.mrr.chat_seq += 1
+    agent.mrr.chat.append({"seq": agent.mrr.chat_seq, "name": name, "text": text, "mine": False})
+    asyncio.run(agent._take_requests())
+    return bool(asked)
+
+
+def test_chat_can_give_and_cancel_missions(agent, monkeypatch):
+    assert not ask(agent, monkeypatch, "go find the fish")            # not talking to it
+    assert ask(agent, monkeypatch, "slop, go find the fish")
+    assert agent.cfg["mission_goal"] == "Find the fish" and agent.giver == "Ann"
+    agent._heard()
+    assert not agent.hints                                            # the request itself is no hint
+    ask(agent, monkeypatch, "slop never mind", "cancel")
+    assert agent.cfg["mission_goal"] == "" and agent.giver == ""
+
+
+def test_chat_cannot_replace_the_operators_mission(agent, monkeypatch):
+    agent.new_mission("Go to the door")
+    assert not ask(agent, monkeypatch, "slop find the fish")
+    assert agent.cfg["mission_goal"] == "Go to the door"
+
+
+def test_chat_missions_can_be_switched_off(agent, monkeypatch):
+    agent.store.save({"chat_missions": False})
+    assert not ask(agent, monkeypatch, "slop find the fish")
+
+
+def test_picture_link_goes_out_with_the_message(agent, monkeypatch):
+    sent, link = [], "https://litter.catbox.moe/abc123.jpg"
+
+    async def say(text, aloud=False):
+        sent.append(text)
+
+    async def upload(http, jpeg):
+        return link
+    monkeypatch.setattr(agent.mrr, "say", say)
+    monkeypatch.setattr("slopdriver.agent.photos.upload", upload)
+    agent.last_said = -99
+    asyncio.run(agent._say("Look, a fish https://made.up/x.jpg", True, picture()))
+    assert sent == ["Look, a fish " + link]
+
+
+def test_message_still_goes_out_when_the_picture_host_is_down(agent, monkeypatch):
+    sent = []
+
+    async def say(text, aloud=False):
+        sent.append(text)
+
+    async def upload(http, jpeg):
+        raise RuntimeError("down")
+    monkeypatch.setattr(agent.mrr, "say", say)
+    monkeypatch.setattr("slopdriver.agent.photos.upload", upload)
+    agent.last_said = -99
+    asyncio.run(agent._say("Look, a fish", True, picture()))
+    assert sent == ["Look, a fish"]

@@ -13,8 +13,8 @@ from collections import deque
 
 from PIL import Image, ImageDraw
 
-from . import brain
-from .geometry import Lens, fit_lens
+from . import brain, photos
+from .geometry import Lens, blocked_after, fit_lens
 from .llm import LLM
 from .mrr import MRR
 from .pilot import Move, Pilot
@@ -46,6 +46,9 @@ class Agent:
         self.lens = Lens()
         self.lens_votes = deque(maxlen=9)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
+        self.last_photo = -99
+        self.request_read, self.mission_since = 0, time.monotonic()
+        self.lens_locked, self.lens_tries = False, 0
         self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
         self.left_dock_at = None
@@ -99,14 +102,47 @@ class Agent:
         self.lens = Lens(self.lens.hfov, self.lens.model, c["camera_height_cm"] / 100, self.lens.pitch)
         self.llm.use(c["model"])
 
-    def new_mission(self, text):
+    def new_mission(self, text, giver=""):
         """Start, replace or (empty text) end the mission, and drop what belonged to the old one."""
+        self.store.put("mission_by", giver if text.strip() else "")
+        self.mission_since, self.hint_read = time.monotonic(), self.mrr.chat_seq
         self.store.save({"mission_goal": text.strip()[:400]})
         self.hints.clear()
         self.hint_from = {}
         self.history.clear()
         self.place.landmarks.pop(brain.GOAL, None)
         self.epoch += 1
+
+    @property
+    def giver(self):
+        """Who in chat gave the current mission; empty for the operator."""
+        return self.store.get("mission_by") or ""
+
+    async def _take_requests(self):
+        """Let people in chat give, change and cancel missions. The operator's own mission stands."""
+        mission = self.cfg["mission_goal"]
+        if mission and self.giver and time.monotonic() - self.mission_since > 600:
+            self.event("mission", text="Gave up after ten minutes: " + mission)
+            self.new_mission("")
+            await self._say("I give up on that one: " + mission, True)
+            return
+        called = re.compile(r"\b(slop|slop ?driver|" + re.escape(self.cfg["nickname"]) + r")\b", re.I)
+        fresh = [m for m in self.mrr.chat if m["seq"] > self.request_read and not m["mine"] and not m.get("bot")]
+        self.request_read = self.mrr.chat_seq
+        fresh = [m for m in fresh if called.search(m["text"]) and "http" not in m["text"]]
+        if not fresh or not self.cfg["chat_missions"] or mission and not self.giver:
+            return
+        m = fresh[-1]
+        d = json.loads(await self.llm.see(brain.REQUEST, brain.request(m["name"], m["text"], mission), [], brain.REQUEST_SCHEMA, 170, .1))
+        if d["kind"] == "mission" and len(d["mission"].strip()) > 5:
+            self.new_mission(d["mission"], m["name"])
+        elif d["kind"] == "cancel" and mission:
+            self.new_mission("")
+        else:
+            return
+        self.event("mission", text=self.cfg["mission_goal"] or "cancelled", by=m["name"])
+        self.chat_read = self.mrr.chat_seq
+        await self._say(d["say"] or "ok", True)
 
     def _heard(self):
         """Keep what people say about the mission until it ends; chat scrolls away."""
@@ -191,7 +227,8 @@ class Agent:
         if rid:
             saved = json.loads(self.store.get("lens:" + rid) or "null")
             self.lens_votes.clear()
-            self.lens = Lens(*(saved or (110, "pinhole")), self.cfg["camera_height_cm"] / 100)
+            self.lens_locked = bool(saved and saved[2:])
+            self.lens = Lens(*(saved or (110, "pinhole"))[:2], self.cfg["camera_height_cm"] / 100)
             self.camera_task = asyncio.create_task(self.mrr.camera(rid))
             self.event("rover", text=f"Driving {self.mrr.info.get('name') or rid}")
 
@@ -269,7 +306,7 @@ class Agent:
             if talking:
                 rows.append(m)
         rows = rows[-6:]
-        return [{"name": "you" if m["mine"] else m["name"], "text": m["text"][:200], "new": m["seq"] > self.chat_read} for m in rows]
+        return [{"name": "you" if m["mine"] else m["name"], "text": re.sub(r"https?://\S+", "(link)", m["text"])[:200], "new": m["seq"] > self.chat_read} for m in rows]
 
     def _situation(self, pose, views, seen=None):
         m, out, extra = self.mrr, [], []
@@ -318,7 +355,7 @@ class Agent:
         self.chat_seen = m.chat_seq
         return brain.situation(
             mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=h, facts=self.store.facts(6),
-            chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints))
+            chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver)
 
     # ---- the loop ----------------------------------------------------------
     async def _drive(self):
@@ -334,6 +371,7 @@ class Agent:
                     else:
                         await asyncio.sleep(.3)
                     continue
+                await self._take_requests()
                 await self._decide()
                 errors = 0
             except asyncio.CancelledError:
@@ -389,8 +427,9 @@ class Agent:
             self.store.remember(d["remember"])
         await self._say(d.get("say"), True)
 
-    async def _say(self, text, replying):
-        text = " ".join(str(text or "").split())[:220]
+    async def _say(self, text, replying, photo=None):
+        """Send a chat message, with a picture (JPEG bytes) if there is one to share."""
+        text = " ".join(re.sub(r"https?://\S+", "", str(text or "")).split())[:220]
         key = text.casefold()
         gap = 6 if replying else 240
         if len(text) < 2 or key in self.said or time.monotonic() - self.last_said < gap:
@@ -398,10 +437,26 @@ class Agent:
         self.said.append(key)
         self.last_said = time.monotonic()
         try:
-            await self.mrr.say(text, self.cfg["speak_aloud"])
-            self.event("say", text=text)
+            link = await self._share(photo)
+            if link and self.cfg["speak_aloud"]:
+                await self.mrr.say(text, True)      # nobody wants a link read out loud
+                await self.mrr.say(link)
+            else:
+                await self.mrr.say(f"{text} {link}".strip(), self.cfg["speak_aloud"])
+            self.event("say", text=f"{text} {link}".strip())
         except Exception as e:
             self.event("error", text="Chat failed: " + str(e)[:120])
+
+    async def _share(self, jpeg):
+        """A public link to the picture, or "" when there is none: chat goes out either way."""
+        if not jpeg or not self.cfg["photos"] or time.monotonic() - self.last_photo < 45:
+            return ""
+        self.last_photo = time.monotonic()
+        try:
+            return await photos.upload(self.http, await asyncio.to_thread(resize, jpeg, 960))
+        except Exception as e:
+            self.event("error", text="Picture not shared: " + (str(e) or type(e).__name__)[:120])
+            return ""
 
     async def _decide(self):
         epoch, actions, scan = self.epoch, self.actions(), self.scan
@@ -427,7 +482,7 @@ class Agent:
         self.ai_frame, self.ai_text = jpeg, text
         replying = self._addressed()
         talk = replying or time.monotonic() - self.last_said > 240
-        shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk)
+        shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"])
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 230)
         d = brain.parse(answer, actions, list(headings), seen)
         if self.record_dir:
@@ -451,7 +506,7 @@ class Agent:
             await asyncio.sleep(2)
             return
         if d["say"]:
-            asyncio.create_task(self._say(d["say"], replying))
+            asyncio.create_task(self._say(d["say"], replying, jpeg if d["photo"] else None))
         if rolling and rolling.done.is_set() and not rolling.ok:
             # It hit something while the model was thinking. The answer was
             # based on a picture from before that, so throw it away and look again.
@@ -468,10 +523,11 @@ class Agent:
 
     async def _move(self, d, move):
         """Start a move and stay until it ends, or is nearly over and it's time to look ahead."""
-        if move.kind == "turn" and len(self.lens_votes) < 3 and abs(move.heading - self.odo.heading) > math.radians(45):
+        if move.kind == "turn" and not self.lens_locked and self.lens_tries < 20 and abs(move.heading - self.odo.heading) > math.radians(45):
             # Until the lens is measured, pause early in the turn: pictures a
             # small known angle apart are what the measurement needs.
             way = math.copysign(math.radians(25), move.heading - self.odo.heading)
+            self.lens_tries += 1
             before, turned_from = self.mrr.frame, self.odo.heading
             part = self.pilot.start(Move("turn", heading=turned_from + way))
             await part.done.wait()
@@ -488,6 +544,8 @@ class Agent:
         async def finish():
             await move.done.wait()
             entry["result"] = self._outcome(move)
+            if move.ok and d.get("short"):
+                entry["result"] += f"; stopped before {d['short']}, which was in the way"
             self.event("result", did=entry["did"], result=entry["result"])
         task = asyncio.create_task(finish())
         while not move.done.is_set():
@@ -536,6 +594,17 @@ class Agent:
                 guess = min(dist, 5)
                 self.place.landmark(d["to"], pose[0] + guess * math.cos(angle_of(pose, bearing)),
                                     pose[1] + guess * math.sin(angle_of(pose, bearing)))
+            if a == "go" and "box" in d:
+                gap = blocked_after(self.lens, [v / 1000 for v in d["box"]], (d["x"] / 1000, d["y"] / 1000), self._aspect())
+                thing = d["obstacle"] or "something"
+                if gap < .7:
+                    if self.pilot.moving:
+                        await self.pilot.halt("you chose to stop")
+                    self._record(d, f"not driven: {thing} is in the way there, you are too wide to pass. Pick a spot much farther from {thing}, or turn")
+                    return
+                if gap - .3 < min(dist, brain.MAX_LEG):
+                    # Use the open floor there is, and stop before the thing.
+                    dist, d["short"] = gap - .3, thing
             # A thing pointed at above the floor line is far or tall: head for it, then look again.
             far = min(dist, brain.MAX_LEG if a == "go" or dist < 4 else 1.5)
             # Camera sits ahead of the wheels, so the spot is that much farther from the centre.
@@ -636,7 +705,9 @@ class Agent:
                     self.place.landmarks.pop(brain.GOAL, None)
                 else:
                     self._record(d, "mission finished")
+                    finished = self.cfg["mission_goal"]
                     self.new_mission("")
+                    await self._say("Done: " + finished, True, self.mrr.frame)
                     return
         except Exception as e:
             result = "failed: " + (str(e) or type(e).__name__)[:100]
@@ -660,17 +731,19 @@ class Agent:
             return im.width / im.height
 
     async def _learn_lens(self, before, after, turned):
+        if self.lens_locked:
+            return
         fit = await asyncio.to_thread(fit_lens, before, after, turned)
         if not fit:
             return
         self.lens_votes.append(fit[:2])
-        if len(self.lens_votes) >= 3:
-            votes = sorted(self.lens_votes)
-            hfov, model = votes[len(votes) // 2]
-            if (hfov, model) != (self.lens.hfov, self.lens.model):
-                self.lens = Lens(hfov, model, self.lens.height, self.lens.pitch)
-                self.store.put("lens:" + self.mrr.rover, json.dumps([hfov, model]))
-                self.event("camera", text=f"Measured camera: {hfov} degrees wide, {model}")
+        agreed = agree(self.lens_votes)
+        if agreed:
+            # Settled: a lens does not change, and later outliers only do harm.
+            self.lens_locked = True
+            self.lens = Lens(*agreed, self.lens.height, self.lens.pitch)
+            self.store.put("lens:" + self.mrr.rover, json.dumps([*agreed, True]))
+            self.event("camera", text=f"Measured camera: {agreed[0]} degrees wide, {agreed[1]}")
 
     # ---- dashboard ---------------------------------------------------------
     def status(self):
@@ -680,7 +753,7 @@ class Agent:
         target = move.target if move and move.kind == "go" else None
         return {
             "phase": self.phase, "problem": self.problem, "connected": m.connected, "mode": c["run_mode"],
-            "mission": c["mission_goal"], "free_roam": FREE_ROAM, "nickname": c["nickname"], "auto_connect": c["auto_connect"],
+            "mission": c["mission_goal"], "mission_by": self.giver, "free_roam": FREE_ROAM, "nickname": c["nickname"], "auto_connect": c["auto_connect"],
             "rover": m.info.get("name") or m.rover, "rovers": [{"id": r.get("id"), "name": r.get("name")} for r in m.roster],
             "permitted": m.permitted(), "docked": m.docked() if m.rover else None, "battery": m.battery() if m.rover else None,
             "media": m.media, "frame_seq": m.frame_seq, "frame_age": round(time.monotonic() - m.frame_at, 1) if m.frame else None,
@@ -691,12 +764,18 @@ class Agent:
                     "bumps": [(round(b[0], 2), round(b[1], 2), b[2]) for b in self.place.bumps],
                     "landmarks": {k: (round(v[0], 2), round(v[1], 2)) for k, v in self.place.landmarks.items()}},
             "travelled": round(self.odo.travelled, 1), "odometry": self.odo.source,
-            "lens": {"hfov": self.lens.hfov, "model": self.lens.model, "measured": len(self.lens_votes) >= 3},
+            "lens": {"hfov": self.lens.hfov, "model": self.lens.model, "measured": self.lens_locked},
             "llm": {"state": self.llm.state, "detail": self.llm.detail, "progress": self.llm.progress, "model": self.llm.model,
                     **self.llm.last, "average": round(sum(self.seconds) / len(self.seconds), 2) if self.seconds else None},
             "chat": [{"name": v["name"], "text": v["text"], "mine": v["mine"]} for v in list(m.chat)[-30:]],
             "facts": self.store.facts(40), "events": list(self.events)[-60:],
         }
+
+
+def agree(votes, need=4, spread=8):
+    """The lens that enough measurements land on, or None while they still disagree."""
+    best = max(([v for v in votes if v[1] == model and abs(v[0] - fov) <= spread] for fov, model in votes), key=len, default=[])
+    return sorted(best)[len(best) // 2] if len(best) >= need else None
 
 
 def angle_of(pose, bearing):

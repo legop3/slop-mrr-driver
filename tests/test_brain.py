@@ -45,7 +45,7 @@ def test_goal_in_view_can_still_turn_away_from_a_bump():
 
 
 def test_parse_checks_and_clamps():
-    d = brain.parse(json.dumps({"see": "a", "plan": "b", "act": "go", "to": "door", "x": 5000, "y": 600}), ["go"])
+    d = brain.parse(json.dumps({"see": "a", "plan": "b", "act": "go", "to": "door", "obstacle": "box", "bbox_2d": [1, 2, 3, 4], "x": 5000, "y": 600}), ["go"])
     assert d["x"] == 1000 and d["say"] == "" and brain.describe_action(d) == "go: door"
     for bad in ({"act": "go", "x": 1}, {"act": "fly"}, {"act": "turn_left", "degrees": None}):
         with pytest.raises(ValueError):
@@ -63,6 +63,6 @@ def test_box_becomes_the_floor_contact_point():
 
 
 def test_coordinates_are_not_a_name():
-    answer = {"plan": "", "act": "go", "to": "[600, 500, 910, 750]", "x": 500, "y": 600}
+    answer = {"plan": "", "act": "go", "to": "[600, 500, 910, 750]", "obstacle": "", "bbox_2d": [0, 0, 1, 1], "x": 500, "y": 600}
     assert brain.parse(json.dumps(answer), ["go"])["to"] == ""
     assert brain.parse(json.dumps({**answer, "to": "TV"}), ["go"])["to"] == "TV"
