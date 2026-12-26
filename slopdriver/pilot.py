@@ -35,6 +35,7 @@ class Pilot:
         self.send = send            # async (left mm/s, right mm/s)
         self.blocked = blocked      # () -> reason the rover must not move, or ""
         self.on_contact = on_contact or (lambda side: None)
+        self.near = lambda: False   # is something close in front, by the touchless bumper?
         self.cruise = 250
         self.move = None
         self.wheels = (0, 0)
@@ -131,7 +132,7 @@ class Pilot:
         if abs(err) > .45:
             v = math.copysign(max(45, min(spin_max, abs(err) * 170)), err)
             return -v, v
-        v = max(70, min(self.cruise, d * 700))
+        v = max(70, min(self.cruise, d * 700, 90 if self.near() else 1000))
         w = max(-1.2, min(1.2, 2.2 * err)) * base / 2
         return v - w, v + w
 

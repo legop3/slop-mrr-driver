@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 
 import pytest
 from PIL import Image
@@ -112,3 +113,52 @@ def test_stopping_also_stops_homing(agent, monkeypatch):
     agent.mrr.live_dock = {"phase": "seeking"}
     asyncio.run(agent.void("stopped by the operator"))
     assert sent == ["undock"]
+
+
+def hear(agent, name, text, **more):
+    agent.mrr.chat_seq += 1
+    agent.mrr.chat.append({"seq": agent.mrr.chat_seq, "name": name, "text": text, "mine": False, **more})
+    agent._heard()
+
+
+def test_hints_stay_until_the_mission_ends(agent):
+    agent.new_mission("find the fish")
+    hear(agent, "Ann", "the fish is by the speakers")
+    hear(agent, "Ann", "its a plushie")
+    hear(agent, "Bob", "my inverter broke")
+    hear(agent, "Bob", "how can it not find the fish?")
+    hear(agent, "Theater", "Now playing: Fish video", bot=True)
+    assert list(agent.hints) == ["Ann: the fish is by the speakers", "Ann: its a plushie"]
+    agent.place.landmark("what the mission needs", 1, 1)
+    agent.new_mission("")
+    assert not agent.hints and not agent.place.landmarks
+
+
+def answers(agent, monkeypatch, **reply):
+    async def see(*_):
+        return json.dumps(reply)
+
+    async def settle():
+        pass
+    monkeypatch.setattr(agent.llm, "see", see)
+    monkeypatch.setattr(agent, "_settle", settle)
+    agent.mrr.frame = picture()
+
+
+def test_done_needs_a_second_look_to_agree(agent, monkeypatch):
+    agent.new_mission("find the fish")
+    d = {"act": "done", "plan": "", "see": ""}
+    answers(agent, monkeypatch, main_thing="a toy truck", is_goal=False, close=True)
+    asyncio.run(agent._other(d))
+    assert agent.cfg["mission_goal"] and "toy truck" in agent.history[-1]["result"]
+    assert "done" not in agent.actions()
+    answers(agent, monkeypatch, main_thing="fish plushie", is_goal=True, close=True)
+    asyncio.run(agent._other(d))
+    assert agent.cfg["mission_goal"] == ""
+
+
+def test_turns_away_after_backing_off_a_bump(agent):
+    did(agent, "go: floor", "back_up 50 cm")
+    agent.history[0]["result"] = "drove 0.1 m, then bumped into something on your front"
+    acts = agent.actions()
+    assert "go" not in acts and "approach" not in acts and "turn_left" in acts

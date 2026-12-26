@@ -60,3 +60,9 @@ def test_box_becomes_the_floor_contact_point():
     assert (d["x"], d["y"], d["to"]) == (150, 560, "ball")
     with pytest.raises(ValueError):
         brain.parse(json.dumps({**answer, "bbox_2d": [1, 2]}), ["approach"])
+
+
+def test_coordinates_are_not_a_name():
+    answer = {"plan": "", "act": "go", "to": "[600, 500, 910, 750]", "x": 500, "y": 600}
+    assert brain.parse(json.dumps(answer), ["go"])["to"] == ""
+    assert brain.parse(json.dumps({**answer, "to": "TV"}), ["go"])["to"] == "TV"

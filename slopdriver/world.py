@@ -160,6 +160,22 @@ class Place:
             while len(self.landmarks) > 14:
                 self.landmarks.pop(next(iter(self.landmarks)))
 
+    def in_the_way(self, start, target, now=None, memory=90):
+        """Does this straight line run back into something it hit a moment ago?"""
+        now = time.monotonic() if now is None else now
+        (ax, ay), (bx, by) = start[:2], target
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        for x, y, _, t in self.bumps:
+            if now - t > memory or not length:
+                continue
+            along = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / length))
+            passes = math.hypot(ax + along * dx - x, ay + along * dy - y)
+            # Driving away from the spot it is touching is fine.
+            if passes < .15 and passes < math.hypot(x - ax, y - ay) - .04:
+                return True
+        return False
+
     @staticmethod
     def relative(pose, x, y):
         dx, dy = x - pose[0], y - pose[1]

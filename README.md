@@ -45,10 +45,12 @@ Code does four things:
 
 1. **Converts** the chosen pixel to a heading and distance, and holds that line using the wheel encoders.
 2. **Stops** on a bump, a drop-off, a lifted wheel, stuck wheels, a stale camera or sensors, or the end of its turn. It only stops. Getting out again is up to the model.
-3. **Remembers** measurements and states them as facts: where it has been, what it hit, where the thing it saw is now ("red ball is 60 degrees to your left, about 2 m"), which directions it has already looked.
+3. **Remembers** measurements, and what people in chat say about the mission, and states them as facts: where it has been, what it hit, where the thing it saw is now ("red ball is 60 degrees to your left, about 2 m"), which directions it has already looked.
 4. **Offers only actions that are possible right now.** Forward is not on the list while the bumper is pressed. If the model said it can see its goal, spinning away is off the list; if it said it cannot, driving up to it is. After a turn it has to drive, back up or look around before turning again. At critical battery it has to try docking.
 
 Docking is the rover's own homing, which is unreliable, so it is a last resort: offered only when the battery is low or someone asks for it.
+
+A mission only ends when a second, separate look at the picture agrees that the goal is there and close. That suits "find" and "go to" missions; clear open-ended ones yourself. A move that would run straight back into something it just hit is refused, and the model is told why. When the touchless bumper senses something in front, the rover slows down.
 
 ### Camera
 

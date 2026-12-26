@@ -23,6 +23,7 @@ from .world import LIGHTS, Contacts, Odometry, Place, direction
 
 log = logging.getLogger("agent")
 LETTERS = "ABCDEFGH"
+COMMON = set("find near next stop drive beside with that this then from your look goto where there back into over what please until them they have right left".split())
 
 
 class Agent:
@@ -34,6 +35,7 @@ class Agent:
         self.mrr = MRR(store.settings, store.identity, http, self.event)
         self.odo, self.contacts, self.place = Odometry(), Contacts(), Place()
         self.pilot = Pilot(self.odo, self.contacts, self.place, self.mrr.drive, self.mrr.blocked)
+        self.pilot.near = self._near
         self.mrr.on_sensors = self._sensors
         self.mrr.on_permission_lost = self._permission_lost
         self.phase, self.problem = "starting", ""
@@ -44,6 +46,7 @@ class Agent:
         self.lens = Lens()
         self.lens_votes = deque(maxlen=9)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
+        self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
         self.left_dock_at = None
         self.seconds, self.latency = deque(maxlen=50), 2.5
@@ -68,6 +71,10 @@ class Agent:
         self.contacts.update(s, self.odo.travelled)
         self.place.step(self.odo.pose)
 
+    def _near(self):
+        front = [self.mrr.sensors.get(k) for side, k in LIGHTS if side.startswith("front")]
+        return any(type(v) in (int, float) and v > 250 for v in front)
+
     async def _permission_lost(self):
         if self.pilot.moving:
             await self.pilot.halt("stopped: not your turn to drive")
@@ -91,6 +98,30 @@ class Agent:
         self.odo.wheel_base = c["wheel_base_mm"] / 1000
         self.lens = Lens(self.lens.hfov, self.lens.model, c["camera_height_cm"] / 100, self.lens.pitch)
         self.llm.use(c["model"])
+
+    def new_mission(self, text):
+        """Start, replace or (empty text) end the mission, and drop what belonged to the old one."""
+        self.store.save({"mission_goal": text.strip()[:400]})
+        self.hints.clear()
+        self.hint_from = {}
+        self.history.clear()
+        self.place.landmarks.pop(brain.GOAL, None)
+        self.epoch += 1
+
+    def _heard(self):
+        """Keep what people say about the mission until it ends; chat scrolls away."""
+        words = {w for w in re.findall(r"\w{4,}", self.cfg["mission_goal"].casefold())} - COMMON
+        for m in self.mrr.chat:
+            if m["mine"] or m.get("bot") or m["seq"] <= self.hint_read:
+                continue
+            self.hint_read, now, text = m["seq"], time.monotonic(), m["text"]
+            if not self.cfg["mission_goal"] or "http" in text or len(text) > 160 or text.rstrip().endswith("?"):
+                continue
+            said = set(re.findall(r"\w{4,}", text.casefold()))
+            # "its a plushie" right after "the fish is by the speakers" is about the fish too.
+            if said & words or self._names().search(text) or now - self.hint_from.get(m["name"], -99) < 30:
+                self.hint_from[m["name"]] = now
+                self.hints.append(f"{m['name']}: {text}")
 
     async def void(self, reason):
         """Drop whatever is being decided or done."""
@@ -192,6 +223,10 @@ class Agent:
         if not self.contacts.bump and not self.contacts.cliff:
             acts += ["approach", "go"]
         last = [h["did"].split()[0] for h in self.history]
+        # Straight after backing off a bump, turn before driving again.
+        results = [h["result"] for h in self.history]
+        if len(last) > 1 and last[-1] == "back_up" and "bumped" in results[-2]:
+            acts = [a for a in acts if a not in ("approach", "go")]
         # Turning again straight after a turn is where it starts to spin in
         # circles. Driving, or a proper look around, gets it further.
         if not (last and last[-1] in ("turn_left", "turn_right", "face")):
@@ -208,15 +243,18 @@ class Agent:
             acts.append("dock")
         if (m.info.get("headlight") or {}).get("enabled"):
             acts.append("headlight")
-        if self.cfg["mission_goal"]:
+        # After a rejected "done" it has to do something first.
+        if self.cfg["mission_goal"] and not (last and last[-1] == "done"):
             acts.append("done")
         return acts
 
+    def _names(self):
+        names = {self.cfg["nickname"], str(self.mrr.info.get("name") or "robot"), "slop", "slop ?driver", "driver", "robot", "bot"}
+        return re.compile(r"\b(" + "|".join(n if n == "slop ?driver" else re.escape(n) for n in names) + r")\b", re.I)
+
     def _addressed(self):
         """Did a new message speak to the driver, rather than to the other people?"""
-        now = time.monotonic()
-        names = {self.cfg["nickname"], str(self.mrr.info.get("name") or "robot"), "slop", "slop ?driver", "driver", "robot", "bot"}
-        names = re.compile(r"\b(" + "|".join(n if n == "slop ?driver" else re.escape(n) for n in names) + r")\b", re.I)
+        now, names = time.monotonic(), self._names()
         for m in self.mrr.chat:
             if not m["mine"] and m["seq"] > self.chat_read and names.search(m["text"]):
                 self.talking_until = now + 45       # answers to its answer rarely repeat the name
@@ -276,11 +314,11 @@ class Agent:
         if views:
             # Choosing between views is about the pictures. History only makes it see what it hoped for.
             return brain.situation(mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=[], facts=[], chat=[],
-                                   sensors=out, place=self.place.describe(pose), battery="", views=views)
+                                   hints=list(self.hints), sensors=out, place=self.place.describe(pose), battery="", views=views)
         self.chat_seen = m.chat_seq
         return brain.situation(
             mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=h, facts=self.store.facts(6),
-            chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen)
+            chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints))
 
     # ---- the loop ----------------------------------------------------------
     async def _drive(self):
@@ -367,6 +405,7 @@ class Agent:
 
     async def _decide(self):
         epoch, actions, scan = self.epoch, self.actions(), self.scan
+        self._heard()
         headings = {k: h for k, (_, h) in scan.items()} if scan else {}
         jpeg = self.mrr.frame
         # The picture is slightly old; use the pose from when it was taken, so a
@@ -507,6 +546,11 @@ class Agent:
                 # Stop with the robot's nose, not its centre, at the spot.
                 short = .25 if a == "approach" else .17
                 x, y = x - short * math.cos(angle), y - short * math.sin(angle)
+            if self.place.in_the_way(self.odo.pose, (x, y)):
+                if self.pilot.moving:
+                    await self.pilot.halt("you chose to stop")
+                self._record(d, "not driven: that line goes straight back into what you just hit. Turn well away or pick a spot far to the side")
+                return
             await self._move(d, Move("go", target=(x, y), label=d["to"]))
         elif a in ("turn_left", "turn_right"):
             deg = d["degrees"] * (1 if a == "turn_left" else -1)
@@ -586,12 +630,29 @@ class Agent:
             elif a == "headlight":
                 await m.command("headlight", {"headlight": {"action": "on" if d["on"] else "off"}})
             elif a == "done":
-                self.store.save({"mission_goal": ""})
-                self.apply_settings()
-                result = "mission finished"
+                verdict = await self._check_done()
+                if verdict:
+                    result = "not finished: " + verdict
+                    self.place.landmarks.pop(brain.GOAL, None)
+                else:
+                    self._record(d, "mission finished")
+                    self.new_mission("")
+                    return
         except Exception as e:
             result = "failed: " + (str(e) or type(e).__name__)[:100]
         self._record(d, result)
+
+    async def _check_done(self):
+        """Empty if a fresh look agrees the mission is finished, else what it saw instead."""
+        if self.mrr.docked():
+            return ""
+        await self._settle()
+        picture = await asyncio.to_thread(resize, self.mrr.frame, 960)
+        d = json.loads(await self.llm.see(brain.EYES, brain.check(self.cfg["mission_goal"], list(self.hints)),
+                                          [("", picture)], brain.CHECK_SCHEMA, 80, .1))
+        if not d["is_goal"]:
+            return f"a second look shows {d['main_thing']}, not what the mission asks for. Keep looking"
+        return "" if d["close"] else "it is in sight but you are not next to it yet"
 
     # ---- lens --------------------------------------------------------------
     def _aspect(self):

@@ -5,15 +5,17 @@ is enforced while the model writes it, so it can only name actions the rover
 can physically do right now.
 """
 import json
+import re
 
 MAX_LEG = 2.5
+GOAL = "what the mission needs"
 
 SYSTEM = """You are the driver of a small round robot (34 cm wide, a Roomba with a camera) in a real building. You see through its front camera, a few centimetres above the floor. You alone decide where it goes. People watch and chat with you.
 
 HOW TO DRIVE
 - Pointing: x is 0 at the left edge of the picture and 1000 at the right edge; y is 0 at the top and 1000 at the bottom. Floor is always below the horizon: y 550 is far away, y 950 is right in front of you.
 - approach: drive up to a thing you can see. Give bbox_2d, the box [x1, y1, x2, y2] tightly around the thing in the picture. The robot turns to face it, drives there and stops just short. Always use this when what you want is in the picture; repeat it until you are next to the thing.
-- go: drive to a spot of open FLOOR, to explore or get past something. "to" names the spot, like "doorway" or "floor left of the chair". The straight line from the bottom middle of the picture to the spot must be clear floor, wider than the robot, so stay well away from corners and legs. Aim far, y 540 to 700, whenever the floor is open: short hops waste time.
+- go: drive to a spot of open FLOOR, to explore or get past something. "to" names the spot, like "doorway" or "floor left of the chair". The straight line from the bottom middle of the picture to the spot must be clear floor, wider than the robot, so stay well away from corners, legs, robots and soft things: leave at least one robot width between the spot and anything on the floor. Aim far, y 540 to 700, whenever the floor is open: short hops waste time.
 - turn_left / turn_right: spin on the spot by some degrees. The camera only looks forward, so turn only to see directions that are not in the picture. To reach something at the side of the picture, use go or approach: they turn by themselves. 90 is a quarter turn, 180 faces backwards.
 - back_up: reverse some centimetres. You cannot see behind you. Use it after a bump, then turn away.
 - look_around: spin a full circle and get pictures of every direction. Use it when what you are looking for is not in view, when you enter a new room, when you don't know where to go, or after two failed moves.
@@ -25,7 +27,7 @@ DRIVING SENSE
 - Objects that stay in the same place in every picture (padded arms at the sides, a bumper or fender at the bottom) are your own body. Ignore them.
 - Mirrors and photos are not openings. Table and chair legs block you even if the gap looks open.
 - If a wall or a thing fills most of the picture, it is right in front of you: do not go, turn.
-- After a bump the way ahead is blocked: back up, turn well away and take a different route. Never repeat what just failed.
+- After a bump the way ahead is blocked: back up, turn well away and take a different route. Do not just try the other side of the same thing. Never repeat what just failed.
 - When the picture shows open floor, use go. Turn only when the way ahead is blocked.
 - Never undo a turn you just made: turning left and then right shows you nothing new. Pick a direction with open floor and drive.
 - Other robots like you are driven by other people: low black discs with lights and wrapped arms. Go around them with plenty of room, never at them.
@@ -111,6 +113,16 @@ EYES_SCHEMA = {"anyOf": [_obj({"things": _text(110), "goal_in_view": {"const": F
                          _obj({"things": _text(110), "goal_in_view": {"const": True}, "bbox_2d": _BOX})]}
 
 
+def check(mission, hints):
+    """The second look before a mission counts as finished."""
+    return (f'Mission: "{mission}".' + (" Hints from people: " + " | ".join(hints) + "." if hints else "") +
+            " Judge only from the picture whether the robot has reached it. main_thing: name the nearest big thing in the "
+            "picture. is_goal: is the exact thing the mission asks for in this picture, not just something similar? "
+            "close: is it within about one step of the camera, big in the picture, or touching the robot?")
+
+
+CHECK_SCHEMA = _obj({"main_thing": _text(70), "is_goal": {"type": "boolean"}, "close": {"type": "boolean"}})
+
 CHAT_SCHEMA = _obj({"say": _text(220), "remember": _text(140)})
 
 
@@ -120,7 +132,7 @@ def parse(text, actions, headings=(), seen=None):
     if seen:
         d = {**d, "see": seen["things"], "goal_in_view": seen["goal_in_view"], "bbox_2d": seen.get("bbox_2d")}
         if d.get("act") == "approach":
-            d["to"] = "what the mission needs"
+            d["to"] = GOAL
     a = d.get("act")
     if a not in actions:
         raise ValueError(f"Action not available: {a}")
@@ -140,6 +152,8 @@ def parse(text, actions, headings=(), seen=None):
             v = bool(v)
         else:
             v = " ".join(str(v or "").split())
+            if not re.search(r"[^\W\d_]{2}", v):
+                v = ""                          # it sometimes writes the coordinates here
         out[k] = v
     if a == "face":
         if d.get("view") not in headings:
@@ -158,11 +172,13 @@ def describe_action(d):
             "face": lambda: f"face view {d['view']}"}.get(a, lambda: a)()
 
 
-def situation(*, mission, name, history, facts, chat, sensors, place, battery, extra=(), views=None, seen=None):
+def situation(*, mission, name, history, facts, chat, sensors, place, battery, extra=(), views=None, seen=None, hints=()):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            ("MISSION from your operator: " + mission) if mission else
            "No mission: explore. Cover ground, get to new places, go up to interesting things. If there is open floor ahead of you, drive on it."]
+    if hints:
+        out.append("What people told you about the mission. Believe it: " + " | ".join(hints))
     if facts:
         out.append("You remember: " + " | ".join(facts))
     if history:

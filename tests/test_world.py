@@ -63,3 +63,13 @@ def test_place_reports_relative_to_where_the_rover_faces_now():
     assert "red ball is 90 degrees to your right" in " ".join(p.describe((0, 0, math.pi / 2)))
     p.bump((0, 0, 0), "front")
     assert "behind 0.2 m" in " ".join(p.describe((0, 0, math.pi)))
+
+
+def test_line_back_into_a_fresh_bump_is_recognised():
+    p = Place()
+    p.bump((0, 0, 0), "front")                         # something at x = 0.2
+    now = p.bumps[0][3]
+    assert p.in_the_way((-.5, 0), (1, 0), now)
+    assert not p.in_the_way((-.5, 0), (.5, 1.2), now)  # well to the side
+    assert not p.in_the_way((0, 0), (-1, 0), now)      # driving away from it
+    assert not p.in_the_way((-.5, 0), (1, 0), now + 100)

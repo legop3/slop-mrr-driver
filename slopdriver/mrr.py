@@ -205,7 +205,7 @@ class MRR:
         if not mine and not seen:
             self.chat_seq += 1
         self.chat.append({"seq": 0 if mine or seen else self.chat_seq, "name": str(m.get("nickname") or "Unknown")[:32],
-                          "text": str(m["text"])[:300], "mine": bool(mine)})
+                          "text": str(m["text"])[:300], "mine": bool(mine), "bot": bool(m.get("bot"))})
 
     async def _session_changed(self):
         if self.rover and not self.permitted() and self.on_permission_lost:

@@ -67,9 +67,7 @@ async def action(request):
             await a.void("mode changed")
             a.store.save({"run_mode": op, "auto_connect": True})
         elif op == "mission":
-            a.store.save({"mission_goal": str(p.get("text", ""))[:400]})
-            a.history.clear()
-            a.epoch += 1
+            a.new_mission(str(p.get("text", "")))
         elif op == "settings":
             changed = a.store.save(p.get("settings") or {})
             if changed & {"mrr_url", "nickname", "cookie_user_id", "admin_token"}:
