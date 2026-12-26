@@ -14,6 +14,7 @@ from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSession
 from PIL import Image
 
 log = logging.getLogger("mrr")
+SENSES = "encoderCountsLeft", "encoderCountsRight", "bumpsAndWheelDrops", "lightBumper"      # it can't drive without these
 
 
 def shrink(image, size=(960, 720)):
@@ -35,6 +36,7 @@ class MRR:
         self.on_sensors = self.on_assignment = lambda *a: None
         self.on_permission_lost = None
         self.rover, self.chat_seq = None, 0
+        self.unfit = set()                    # rovers that turned out to lack sensors
         self._clear()
         self._bind()
 
@@ -73,6 +75,16 @@ class MRR:
     @property
     def dock(self):
         return self.live_dock or self.state.get("dockingStatus") or self.info.get("docking") or {}
+
+    def roomba(self, rid):
+        """Only Roombas report a battery calibration in mAh. Others lack the bumpers and wheel counts."""
+        r = next((r for r in self.roster if str(r.get("id")) == rid), {})
+        return rid not in self.unfit and type((r.get("battery") or {}).get("full")) in (int, float)
+
+    def check_senses(self):
+        if self.rover and self.sensors and any(self.sensors.get(k) is None for k in SENSES) and self.rover not in self.unfit:
+            self.unfit.add(self.rover)
+            self.event("rover", text=f"{self.rover} lacks the sensors of a Roomba, looking for another")
 
     def permitted(self):
         s = self.session or {}
@@ -247,7 +259,7 @@ class MRR:
             helping = r.get("needsHelp") or ((r.get("roverState") or {}).get("help") or {}).get("needed")
             return (bool(helping), bool(b.get("needsCharge") or b.get("urgentActive")), not r.get("media"),
                     -(b.get("percentDisplay") or 50))
-        ok = [r for r in self.roster if r.get("id") and not r.get("locked")
+        ok = [r for r in self.roster if self.roomba(str(r.get("id"))) and not r.get("locked")
               and (not (r.get("private") or {}).get("enabled") or (r.get("private") or {}).get("open"))]
         return sorted(ok, key=rank)
 

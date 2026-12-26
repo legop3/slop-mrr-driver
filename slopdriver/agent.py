@@ -308,9 +308,11 @@ class Agent:
                 given, want = self.mrr.assigned, self.cfg["rover"]
                 if given != self.mrr.rover:
                     await self._attach(given)
-                if (not given or want and given != want) and now - asked_at > 6:
+                self.mrr.check_senses()
+                fits = bool(given) and self.mrr.roomba(given)
+                if (not fits or want and given != want) and now - asked_at > 6:
                     options = [str(r["id"]) for r in self.mrr.candidates()]
-                    pick = want if want in options else None if given else next(iter(options), None)
+                    pick = want if want in options else None if fits else next(iter(options), None)
                     if pick:
                         asked_at = now
                         await self.mrr.request_rover(pick)
@@ -592,6 +594,8 @@ class Agent:
             return "Paused"
         if not m.rover:
             return "Waiting for a rover"
+        if not m.roomba(m.rover):
+            return "Not a Roomba: waiting for one that is free"
         if self.cfg["run_mode"] == "drive" and not m.permitted():
             return "Waiting for its turn"
         if m.dock_busy():

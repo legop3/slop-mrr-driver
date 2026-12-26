@@ -452,3 +452,23 @@ def test_only_new_words_from_people_count_as_a_request(agent):
     agent.mrr.chat_seq = 1
     agent.mrr.chat.append({"seq": 1, "name": "Ann", "text": "look up please", "mine": False})
     assert "look_up" in did(agent)
+
+
+def test_only_drives_roombas(agent, monkeypatch):
+    m, bat = agent.mrr, {"battery": {"full": 2068}}
+    m.session = {"roster": [{"id": "Cozmo"}, {"id": "WALL-E", **bat}, {"id": "Odd", **bat}]}
+    assert [r["id"] for r in m.candidates()] == ["WALL-E", "Odd"]
+    monkeypatch.setattr(type(m), "connected", True)
+    monkeypatch.setattr(m, "permitted", lambda: True)
+    monkeypatch.setattr(type(agent.llm), "ready", True)
+    agent.store.save({"mrr_url": "https://rover.example"})
+    m.rover = "Cozmo"
+    assert "Not a Roomba" in agent._why_waiting()
+    m.rover = "Odd"
+    assert "Not a Roomba" not in agent._why_waiting()
+    m.sensors = {"bumpsAndWheelDrops": {}, "lightBumper": {}}                 # no wheel counts
+    m.check_senses()
+    assert "Not a Roomba" in agent._why_waiting() and [r["id"] for r in m.candidates()] == ["WALL-E"]
+    m.rover, m.sensors = "WALL-E", {**m.sensors, "encoderCountsLeft": 0, "encoderCountsRight": 0}
+    m.check_senses()
+    assert m.roomba("WALL-E")
