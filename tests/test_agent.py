@@ -491,3 +491,11 @@ def test_same_camera_same_lens(agent):
     agent.mrr.session["roster"].pop(0)                                      # it went offline
     assert agent._saved_lens("Freaky") == [95, "fisheye", True]
     assert agent._saved_lens("Splat")[0] == 140 and agent._saved_lens("Odd") is None
+
+
+def test_marks_belong_to_the_picture_they_are_shown_on(agent):
+    agent._show(b"one", {"act": "go", "x": 500, "y": 600, "boxes": [("couch", [1, 2, 3, 4])]})
+    first = agent.shown
+    agent._show(b"ceiling")
+    assert dict(agent.pictures)[first["id"]] == b"one" and first["marks"] == [["couch", [1, 2, 3, 4], ""]] and first["dot"] == [500, 600]
+    assert agent.shown["id"] == first["id"] + 1 and not agent.shown["marks"] and agent.shown["dot"] is None

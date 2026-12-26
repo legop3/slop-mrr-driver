@@ -47,7 +47,8 @@ class Agent:
         self.mrr.on_permission_lost = self._permission_lost
         self.phase, self.problem = "starting", ""
         self.history = deque(maxlen=7)
-        self.decision, self.decisions, self.ai_frame, self.ai_text = None, 0, None, ""
+        self.decision, self.decisions, self.ai_text = None, 0, ""
+        self.shown, self.pictures = {"id": 0, "marks": [], "dot": None}, deque(maxlen=5)
         self.scan = None                      # {letter: (jpeg, world heading)}
         self.looked = deque(maxlen=20)
         self.lens = Lens()
@@ -714,7 +715,6 @@ class Agent:
         rolling, began, seen = self.pilot.move, time.monotonic(), None
         self.phase = "Driving and thinking" if rolling else "Thinking"
         if self.cfg["mission_goal"] and not scan and not self.mrr.docked():
-            self.ai_frame = pictures[0][1]
             seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(self.cfg["mission_goal"], self._robots_in_mission()), pictures, brain.EYES_SCHEMA, 130, .1))
             if epoch != self.epoch:
                 return
@@ -722,7 +722,6 @@ class Agent:
         replying = self._addressed()
         talk = replying or time.monotonic() - self.last_said > self._chattiness()
         text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
-        self.ai_frame, self.ai_text = jpeg if scan else pictures[0][1], text
         shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"))
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
@@ -740,6 +739,8 @@ class Agent:
             self.place.looked(pose)
             self._note_things(d, pose)
         self.decision, self.decisions = {**d, "did": brain.describe_action(d), "options": actions, "seconds": round(took, 1)}, self.decisions + 1
+        self.ai_text = text
+        self._show(jpeg if scan else pictures[0][1], d)
         self.chat_read = self.chat_seen
         if self.cfg["run_mode"] == "observe":
             self._record(d, "not carried out: observe mode", pose)
@@ -752,6 +753,16 @@ class Agent:
             # based on a picture from before that, so throw it away and look again.
             return
         await self._act(d, pose, headings, epoch)
+
+    def _show(self, jpeg, d=None):
+        """For the dashboard: a picture together with what the model marked in that very picture."""
+        d = d or {}
+        marks = [[name, box, ""] for name, box in d.get("boxes") or []]
+        if d.get("bbox_2d"):
+            marks.append([d.get("to") or "target", d["bbox_2d"], "goal"])
+        self.shown = {"id": self.shown["id"] + 1, "marks": marks,
+                      "dot": [d["x"], d["y"]] if d.get("act") in ("go", "approach", "push") else None}
+        self.pictures.append((self.shown["id"], jpeg))
 
     def _record(self, d, result, pose=None):
         pose = pose or self.odo.pose
@@ -1016,7 +1027,7 @@ class Agent:
                 await self._tilt(up=True)
                 picture = self.mrr.frame
                 await self._tilt()
-                self.ai_frame = picture
+                self._show(picture)
                 saw = json.loads(await self.llm.see(brain.LOOK_UP, brain.LOOK_UP_ASK, [("", await asyncio.to_thread(resize, picture, 960))],
                                                     brain.LOOK_UP_SCHEMA, 90, .2))["saw"]
                 self.sights.append(saw)
@@ -1173,7 +1184,7 @@ class Agent:
             "rover": m.info.get("name") or m.rover, "rovers": [{"id": r.get("id"), "name": r.get("name")} for r in m.roster],
             "permitted": m.permitted(), "docked": m.docked() if m.rover else None, "battery": m.battery() if m.rover else None,
             "media": m.media, "frame_seq": m.frame_seq, "frame_age": round(time.monotonic() - m.frame_at, 1) if m.frame else None,
-            "decision": self.decision, "decisions": self.decisions, "history": [{k: v for k, v in e.items() if k != "pose"} for e in self.history],
+            "shown": self.shown, "decision": self.decision, "decisions": self.decisions, "history": [{k: v for k, v in e.items() if k != "pose"} for e in self.history],
             "ai_text": self.ai_text, "wheels": self.pilot.wheels,
             "contacts": sorted(self.contacts.active), "stuck_sensors": sorted(self.contacts.stuck),
             "map": {"pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "trail": self.place.trail[-600:], "target": target,

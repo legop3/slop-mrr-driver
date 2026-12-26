@@ -62,7 +62,7 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 </main>
 <dialog id="sbox"><form id="sform"></form></dialog>
 <script>
-const $=i=>document.getElementById(i);let S=null,source='seen',shown='';
+const $=i=>document.getElementById(i);let S=null,source='seen',shown='',loading=null;
 const put=(e,t)=>{t=t??'';if(e.textContent!==t)e.textContent=t};
 const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
 async function act(op,more={}){const r=await fetch('/api/action',{method:'POST',headers:{'content-type':'application/json','X-Driver-Request':'1'},body:JSON.stringify({op,...more})});const j=await r.json();if(j.error)alert(j.error);tick();return j}
@@ -98,11 +98,10 @@ function render(){const s=S,d=s.decision,b=s.battery,x=s.sensors||{};
  $('drive').className=s.mode==='drive'?'on':'';$('observe').className=s.mode==='observe'?'on':'';
  const t=s.tally,pct=t.forward?Math.round(100*t.bumps/t.forward):0;
  list($('tiles'),[['rover',s.rover||'none'],['battery',b&&b.percent!=null?Math.round(b.percent)+'%':'?'],['driven',s.travelled+' m'],['decisions',s.decisions],['bumps',t.bumps+' / '+t.forward+' drives ('+pct+'%)'],['held back',t.refused]],([k,v])=>{const e=el('div');e.append(el('span',k),String(v));return e});
- const key=source+(source==='live'?s.frame_seq:s.decisions+s.phase);if(key!==shown&&(s.frame_seq||s.decisions)){shown=key;$('img').src='/api/'+source+'.jpg?'+key}
+ const seen=source==='seen',id=seen?s.shown.id:s.frame_seq,key=source+id;
+ if(key!==shown&&id){shown=key;loading=seen?s.shown:{marks:[],dot:null};$('img').src='/api/'+source+'.jpg?id='+id}
  put($('camnote'),s.media+(s.frame_age!=null?', '+s.frame_age.toFixed(1)+' s old':''));
- const seen=source==='seen'&&d,go=seen&&['go','approach','push'].includes(d.act);$('dot').style.display=go?'block':'none';if(go){$('dot').style.left=d.x/10+'%';$('dot').style.top=d.y/10+'%'}
- const marks=seen?[...(d.boxes||[]).map(b=>[b[0],b[1],'']),...(d.bbox_2d?[[d.to||'target',d.bbox_2d,'goal']]:[])]:[];
- list($('marks'),marks,([n,b,c])=>{const e=el('div',null,'box '+c);e.style.cssText=`left:${Math.min(b[0],b[2])/10}%;top:${Math.min(b[1],b[3])/10}%;width:${Math.abs(b[2]-b[0])/10}%;height:${Math.abs(b[3]-b[1])/10}%`;e.append(el('span',n));return e});
+ const go=d&&['go','approach','push'].includes(d.act);
  const last=s.history[s.history.length-1];put($('act'),d?d.did:'No decision yet');put($('plan'),d&&d.plan);
  if(d)pairs($('mind'),{'It sees':d.see,'Mission target':d.goal_in_view==null?'':(d.goal_in_view?'in the picture. ':'not in the picture. ')+(d.doubt||''),'What came of it':last&&last.result,'It says':d.say,'Could have chosen':(d.options||[]).join(', '),'Aimed at':go?`x ${d.x}, y ${d.y}`:'','Took':d.seconds+' s'});
  const steps=[];for(const e of s.events){if(e.kind==='decision')steps.push({...e});else if(e.kind==='result'){const m=steps.findLast(q=>q.did===e.did);if(m)m.result=e.result}else if(['say','mission','goal','name','camera','error'].includes(e.kind))steps.push(e)}
@@ -119,7 +118,10 @@ function render(){const s=S,d=s.decision,b=s.battery,x=s.sensors||{};
   Lens:s.lens.hfov+'° '+s.lens.model+(s.lens.measured?'':' (guess)'),'Camera height':s.lens.height_cm+' cm, '+s.lens.tilt+'°'+(s.lens.height_measured?'':' (guess)'),Model:s.llm.model,State:s.llm.state,Average:s.llm.average?s.llm.average+' s':null,Tokens:s.llm.tokens_per_second?s.llm.output_tokens+' at '+s.llm.tokens_per_second+'/s':null});
  list($('robots'),s.robots,r=>{const q=el('tr'),a=el('td'),w=el('span',null,'sw');w.style.background=r.colour||'#555';a.append(w,r.name);q.append(a,el('td',r.doing,'dim'),el('td',r.battery==null?'':r.battery+'%'));return q});
  drawMap();drawBody();drawSpark()}
-$('img').onload=e=>{if(e.target.naturalWidth)$('view').style.setProperty('--ar',e.target.naturalWidth/e.target.naturalHeight)};
+// The marks change when their picture has arrived, not before.
+$('img').onload=e=>{if(!e.target.naturalWidth)return;$('view').style.setProperty('--ar',e.target.naturalWidth/e.target.naturalHeight);if(loading)drawMarks(loading)};
+function drawMarks({marks,dot}){$('dot').style.display=dot?'block':'none';if(dot){$('dot').style.left=dot[0]/10+'%';$('dot').style.top=dot[1]/10+'%'}
+ list($('marks'),marks,([n,b,c])=>{const e=el('div',null,'box '+c);e.style.cssText=`left:${Math.min(b[0],b[2])/10}%;top:${Math.min(b[1],b[3])/10}%;width:${Math.abs(b[2]-b[0])/10}%;height:${Math.abs(b[3]-b[1])/10}%`;e.append(el('span',n));return e})}
 async function tick(){try{const r=await fetch('/api/state');S=await r.json();render()}catch(e){put($('phase'),'Dashboard lost contact with the driver');$('phase').className='bad';console.error(e)}}
 const F={mrr_url:['MRR server address','text'],nickname:['Nickname','text'],own_name:['It chooses its own name (typing a nickname above turns this off)','checkbox'],rover:['Preferred rover ID (empty = any)','text'],speed:['Driving speed, mm/s','number'],speak_aloud:['Also speak chat messages through the rover','checkbox'],chat_missions:['People in chat can give it missions','checkbox'],own_goals:['It chooses its own overall goals when it has no mission','checkbox'],sounds:['It may honk and play tunes','checkbox'],photos:['Post camera pictures in chat (public link, deleted after 3 days)','checkbox'],wheel_base_mm:['Distance between wheels, mm (Roomba 235)','number'],model:['Model','model'],video_mode:['Camera source','video'],admin_token:['Admin session token (leave blank to keep)','password'],ui_password:['Dashboard password (leave blank to keep)','password'],cookie_user_id:['MRR cookie identity (optional)','text']};
 async function settings(){const j=await(await fetch('/api/settings')).json(),f=$('sform');f.replaceChildren(el('h1','Settings'));for(const[k,[t,type]]of Object.entries(F)){const l=el('label');let i;if(type==='model'||type==='video'){i=el('select');for(const[v,n]of Object.entries(type==='model'?j.models:{auto:'Live video, then snapshots',snapshots:'Snapshots only'}))i.add(new Option(n,v));i.value=j.settings[k]}else{i=el('input');i.type=type;if(type==='checkbox'){i.checked=j.settings[k];l.className='check'}else i.value=j.settings[k]??''}i.name=k;type==='checkbox'?l.append(i,t):l.append(t,i);f.append(l)}const b=el('button','Save settings'),q=el('button','Close');q.type='button';q.onclick=()=>$('sbox').close();f.append(b,' ',q)}

@@ -48,7 +48,11 @@ async def settings(request):
 def picture(name):
     async def handler(request):
         a = request.app["agent"]
-        data = a.mrr.frame if name == "live" else a.ai_frame
+        if name == "live":
+            data = a.mrr.frame
+        else:       # by number, so that the page never gets a newer picture than the marks it has
+            kept = dict(a.pictures)
+            data = kept.get(int(request.query.get("id", "0")) if request.query.get("id", "0").isdecimal() else 0, a.pictures[-1][1] if kept else None)
         if data is None:
             raise web.HTTPNotFound()
         return web.Response(body=data, content_type="image/jpeg")
