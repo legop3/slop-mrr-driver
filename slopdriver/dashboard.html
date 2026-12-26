@@ -1,0 +1,75 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SlopDriver</title>
+<style>
+:root{color-scheme:dark;--bg:#111417;--card:#1a1f24;--line:#2c343b;--ink:#e8ecef;--dim:#94a0aa;--go:#5fd08a;--warn:#f0b45a;--stop:#e5615a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0}h2{font-size:13px;margin:0 0 8px;color:var(--dim);font-weight:600}
+#phase{flex:1;min-width:160px}button,input,select{font:inherit;color:inherit;background:#242b31;border:1px solid var(--line);border-radius:6px;padding:7px 12px}
+button{cursor:pointer}button:hover{border-color:var(--dim)}button.on{border-color:var(--go);color:var(--go)}#stop{background:var(--stop);border-color:var(--stop);color:#fff;font-weight:700}
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:14px;padding:14px 16px;max-width:1500px;margin:auto}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:14px}
+#view{position:relative;background:#000;border-radius:6px;overflow:hidden}#view img{display:block;width:100%;min-height:180px}
+#dot{position:absolute;width:26px;height:26px;margin:-13px;border:3px solid var(--go);border-radius:50%;box-shadow:0 0 0 2px #000a;display:none}
+#see{margin:10px 0 4px}#plan{color:var(--dim)}#act{font-size:19px;font-weight:650;color:var(--go);margin-top:8px}
+canvas{width:100%;height:300px;background:#14181c;border-radius:6px;display:block}
+ol,ul{margin:0;padding-left:20px}li{margin:3px 0}.dim{color:var(--dim)}.warn{color:var(--warn)}
+#chat{max-height:240px;overflow:auto}#chat p{margin:3px 0;overflow-wrap:anywhere}.me b{color:var(--go)}
+.row{display:flex;gap:8px;margin-top:8px}.row input{flex:1;min-width:0}
+label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label select{color:var(--ink)}label.check{display:flex;align-items:center}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:340px;overflow:auto;margin:8px 0 0}summary{cursor:pointer;color:var(--dim)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;margin:0}dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+</style>
+<header><h1>SlopDriver</h1><div id="phase" role="status">Loading</div><button id="drive">Drive</button><button id="observe">Observe only</button><button id="stop">Stop (Esc)</button></header>
+<main><div>
+<section><div id="view"><img id="img" src="/api/seen.jpg" alt="Rover camera"><div id="dot"></div></div>
+<div class="row"><button id="live">Live camera</button><button id="seen" class="on">What the model saw</button></div>
+<div id="act"></div><div id="see"></div><div id="plan"></div></section>
+<section><h2>Last actions</h2><ol id="history"></ol></section>
+<section><details><summary>Exact text the model was given</summary><pre id="prompt"></pre></details><details><summary>Event log</summary><pre id="log"></pre></details></section>
+</div><div>
+<section><h2>Mission</h2><div id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Find the kitchen (empty = free roam)" aria-label="Mission"><button>Set</button></form></section>
+<section><h2>Measured path</h2><canvas id="map"></canvas></section>
+<section><h2>Chat</h2><div id="chat"></div><form class="row" id="cform"><input id="ctext" maxlength="300" placeholder="Send as the bot" aria-label="Chat message"><button>Send</button></form></section>
+<section><h2>Status</h2><dl id="stats"></dl></section>
+<section><details id="sbox"><summary>Settings</summary><form id="sform"></form></details>
+<details><summary>Remembered facts</summary><ul id="facts"></ul><button id="forget">Forget all</button></details></section>
+</div></main>
+<script>
+const $=i=>document.getElementById(i);let S=null,source='seen',shown='';
+const put=(e,t)=>{if(e.textContent!==t)e.textContent=t};
+async function act(op,more={}){const r=await fetch('/api/action',{method:'POST',headers:{'content-type':'application/json','X-Driver-Request':'1'},body:JSON.stringify({op,...more})});const j=await r.json();if(j.error)alert(j.error);tick();return j}
+function list(el,items,make){const key=JSON.stringify(items);if(el.dataset.k===key)return;el.dataset.k=key;el.replaceChildren(...items.map(make))}
+const li=t=>{const e=document.createElement('li');e.textContent=t;return e};
+function draw(){const c=$('map'),r=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*r;c.height=H*r;const g=c.getContext('2d');g.scale(r,r);
+ const m=S.map,pts=[...m.trail,m.pose,...m.bumps,...Object.values(m.landmarks),...(m.target?[m.target]:[])];
+ let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+ const k=Math.min((W-60)/Math.max(2,y1-y0),(H-40)/Math.max(2,x1-x0)),cx=(x0+x1)/2,cy=(y0+y1)/2,P=(x,y)=>[W/2-(y-cy)*k,H/2-(x-cx)*k];
+ g.strokeStyle='#5fd08a88';g.lineWidth=2;g.beginPath();m.trail.forEach((p,i)=>g[i?'lineTo':'moveTo'](...P(...p)));g.stroke();
+ g.fillStyle='#e5615a';m.bumps.forEach(b=>{const[a,z]=P(b[0],b[1]);g.fillRect(a-3,z-3,6,6)});
+ g.font='12px system-ui';for(const[n,p]of Object.entries(m.landmarks)){const[a,z]=P(...p);g.fillStyle='#94a0aa';g.fillRect(a-2,z-2,4,4);g.fillText(n,a+5,z+4)}
+ const[a,z]=P(m.pose[0],m.pose[1]),h=m.pose[2]*Math.PI/180;
+ if(m.target){const t=P(...m.target);g.strokeStyle='#f0b45a';g.beginPath();g.moveTo(a,z);g.lineTo(...t);g.stroke();g.beginPath();g.arc(...t,5,0,7);g.stroke()}
+ g.fillStyle='#e8ecef';g.beginPath();g.moveTo(a-Math.sin(h)*11,z-Math.cos(h)*11);g.lineTo(a-Math.sin(h+2.5)*8,z-Math.cos(h+2.5)*8);g.lineTo(a-Math.sin(h-2.5)*8,z-Math.cos(h-2.5)*8);g.fill();
+ g.fillStyle='#94a0aa';g.fillRect(12,H-14,k,2);g.fillText('1 m',12,H-18)}
+function render(){const s=S,d=s.decision;put($('phase'),s.phase+(s.llm.progress!=null?' '+s.llm.progress+'%':'')+(s.problem?' | '+s.problem:''));
+ $('drive').className=s.mode==='drive'?'on':'';$('observe').className=s.mode==='observe'?'on':'';
+ const key=source+(source==='live'?s.frame_seq:s.decisions);if(key!==shown&&(s.frame_seq||s.decisions)){shown=key;$('img').src='/api/'+source+'.jpg?'+key}
+ const go=d&&(d.act==='go'||d.act==='approach');$('dot').style.display=go&&source==='seen'?'block':'none';if(go){$('dot').style.left=d.x/10+'%';$('dot').style.top=d.y/10+'%'}
+ put($('act'),d?d.did:'');put($('see'),d?d.see:'');put($('plan'),d?'Plan: '+d.plan:'');
+ list($('history'),s.history,h=>li(h.did+' → '+h.result));put($('mission'),s.mission||'Free roam: '+s.free_roam);
+ list($('chat'),s.chat,m=>{const p=document.createElement('p'),b=document.createElement('b');if(m.mine)p.className='me';b.textContent=m.name+': ';p.append(b,m.text);return p});
+ put($('prompt'),s.ai_text);put($('log'),s.events.slice().reverse().map(e=>{const{ts,kind,...b}=e;return new Date(ts*1000).toLocaleTimeString()+' '+kind+' '+(b.text||JSON.stringify(b))}).join('\n'));
+ list($('facts'),s.facts,li);const b=s.battery;
+ const rows={Rover:s.rover||'none',Control:s.permitted?'granted':'waiting',Dock:s.docked?'docked':'off dock',Battery:b&&b.percent!=null?Math.round(b.percent)+'%':'unknown',Camera:s.media+(s.frame_age!=null?', '+s.frame_age+' s old':''),Wheels:s.wheels.join(' / ')+' mm/s',Travelled:s.travelled+' m ('+s.odometry+')',Touching:s.contacts.join(', ')||'nothing','Ignored broken sensors':s.stuck_sensors.join(', ')||'none',Lens:s.lens.hfov+'° '+s.lens.model+(s.lens.measured?', measured':', assumed'),Model:s.llm.model+' '+s.llm.state,'Decision time':s.llm.average?s.llm.average+' s average, '+s.decisions+' decisions':'-',Speed:s.llm.tokens_per_second?s.llm.tokens_per_second+' tokens/s':'-'};
+ $('stats').replaceChildren(...Object.entries(rows).flatMap(p=>p.map((t,i)=>{const e=document.createElement(i?'dd':'dt');e.textContent=t;return e})));draw()}
+async function tick(){try{const r=await fetch('/api/state');S=await r.json();render()}catch(e){put($('phase'),'Dashboard lost contact with the driver')}}
+const F={mrr_url:['MRR server address','text'],nickname:['Nickname','text'],rover:['Preferred rover ID (empty = any)','text'],speed:['Driving speed, mm/s','number'],speak_aloud:['Also speak chat messages through the rover','checkbox'],camera_height_cm:['Camera height above floor, cm','number'],wheel_base_mm:['Distance between wheels, mm (Roomba 235)','number'],model:['Model','model'],video_mode:['Camera source','video'],admin_token:['Admin session token (leave blank to keep)','password'],ui_password:['Dashboard password (leave blank to keep)','password'],cookie_user_id:['MRR cookie identity (optional)','text']};
+async function settings(){const j=await(await fetch('/api/settings')).json(),f=$('sform');f.replaceChildren();for(const[k,[t,type]]of Object.entries(F)){const l=document.createElement('label');let i;if(type==='model'||type==='video'){i=document.createElement('select');for(const[v,n]of Object.entries(type==='model'?j.models:{auto:'Live video, then snapshots',snapshots:'Snapshots only'}))i.add(new Option(n,v));i.value=j.settings[k]}else{i=document.createElement('input');i.type=type;if(type==='checkbox'){i.checked=j.settings[k];l.className='check'}else i.value=j.settings[k]??''}i.name=k;type==='checkbox'?l.append(i,t):l.append(t,i);f.append(l)}const b=document.createElement('button');b.textContent='Save settings';f.append(b)}
+$('sform').onsubmit=async e=>{e.preventDefault();const o={};for(const[k,[,t]]of Object.entries(F)){const i=e.target.elements[k];if(t==='password'&&!i.value)continue;o[k]=t==='checkbox'?i.checked:t==='number'?Number(i.value):i.value}const j=await act('settings',{settings:o});if(j.ok)settings()};
+$('mform').onsubmit=e=>{e.preventDefault();act('mission',{text:$('mtext').value.trim()});$('mtext').value=''};
+$('cform').onsubmit=e=>{e.preventDefault();if($('ctext').value.trim())act('chat',{text:$('ctext').value});$('ctext').value=''};
+$('drive').onclick=()=>act('drive');$('observe').onclick=()=>act('observe');$('stop').onclick=()=>act('stop');$('forget').onclick=()=>confirm('Delete all remembered facts?')&&act('forget');
+for(const n of['live','seen'])$(n).onclick=()=>{source=n;shown='';$('live').className=n==='live'?'on':'';$('seen').className=n==='seen'?'on':'';if(S)render()};
+addEventListener('keydown',e=>{if(e.key==='Escape')act('stop')});settings();tick();setInterval(tick,500);
+</script></html>

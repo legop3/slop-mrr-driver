@@ -1,0 +1,103 @@
+"""Local dashboard and its small JSON API."""
+import hmac
+import pathlib
+from urllib.parse import urlsplit
+
+import aiohttp
+from aiohttp import web
+
+from .llm import MODELS
+
+
+@web.middleware
+async def guard(request, handler):
+    if request.path == "/health":
+        return await handler(request)
+    password = request.app["agent"].cfg["ui_password"]
+    if password:
+        try:
+            given = aiohttp.BasicAuth.decode(request.headers.get("Authorization", ""))
+            ok = given.login == "driver" and hmac.compare_digest(given.password.encode(), password.encode())
+        except ValueError:
+            ok = False
+        if not ok:
+            return web.Response(status=401, headers={"WWW-Authenticate": 'Basic realm="SlopDriver"'})
+    if request.method == "POST":
+        # A custom header plus an origin check stops other websites from steering the rover.
+        origin = request.headers.get("Origin")
+        if request.headers.get("X-Driver-Request") != "1" or origin and urlsplit(origin).netloc != request.host:
+            raise web.HTTPForbidden()
+    response = await handler(request)
+    response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"})
+    return response
+
+
+async def page(request):
+    return web.FileResponse(pathlib.Path(__file__).with_name("dashboard.html"))
+
+
+async def state(request):
+    return web.json_response(request.app["agent"].status())
+
+
+async def settings(request):
+    a = request.app["agent"]
+    return web.json_response({"settings": a.store.public(), "models": {k: v["label"] for k, v in MODELS.items()}})
+
+
+def picture(name):
+    async def handler(request):
+        a = request.app["agent"]
+        data = a.mrr.frame if name == "live" else a.ai_frame
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=data, content_type="image/jpeg")
+    return handler
+
+
+async def action(request):
+    a = request.app["agent"]
+    try:
+        p = await request.json()
+        op = p.get("op")
+        if op == "stop":
+            a.store.save({"run_mode": "paused"})
+            await a.void("stopped by the operator")
+        elif op in ("drive", "observe"):
+            await a.void("mode changed")
+            a.store.save({"run_mode": op, "auto_connect": True})
+        elif op == "mission":
+            a.store.save({"mission_goal": str(p.get("text", ""))[:400]})
+            a.history.clear()
+            a.epoch += 1
+        elif op == "settings":
+            changed = a.store.save(p.get("settings") or {})
+            if changed & {"mrr_url", "nickname", "cookie_user_id", "admin_token"}:
+                await a.void("settings changed")
+                await a.mrr.disconnect()
+            a.apply_settings()
+        elif op == "connect":
+            a.store.save({"auto_connect": bool(p.get("on"))})
+        elif op == "chat":
+            await a.mrr.say(str(p.get("text", "")).strip()[:300])
+        elif op == "forget":
+            a.store.forget_all()
+        else:
+            raise ValueError("Unknown operation")
+        a.apply_settings()
+        return web.json_response({"ok": True})
+    except Exception as e:
+        return web.json_response({"error": str(e) or type(e).__name__}, status=400)
+
+
+def make_app(agent):
+    app = web.Application(middlewares=[guard], client_max_size=65536)
+    app["agent"] = agent
+    app.add_routes([web.get("/", page), web.get("/api/state", state), web.get("/api/settings", settings),
+                    web.get("/api/live.jpg", picture("live")), web.get("/api/seen.jpg", picture("seen")),
+                    web.post("/api/action", action), web.get("/health", health)])
+    return app
+
+
+async def health(request):
+    return web.json_response({"ok": True})

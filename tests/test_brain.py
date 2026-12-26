@@ -1,0 +1,62 @@
+import json
+
+import pytest
+
+from slopdriver import brain
+
+ALL = ["approach", "go", "turn_left", "turn_right", "back_up", "look_around", "wait", "done"]
+
+
+def names(options):
+    return [o["properties"]["act"]["const"] for o in options]
+
+
+def test_only_offered_actions_can_be_written():
+    s = brain.schema(["turn_left", "back_up"])
+    assert names(s["anyOf"]) == ["turn_left", "back_up"]
+    assert "goal_in_view" not in s["anyOf"][0]["properties"]
+
+
+def test_what_it_saw_limits_what_it_can_choose():
+    seen = names(brain.schema(ALL, goal_seen=True)["anyOf"])
+    unseen = names(brain.schema(ALL, goal_seen=False)["anyOf"])
+    assert "approach" in seen and "done" in seen and "turn_left" not in seen and "look_around" not in seen
+    assert "look_around" in unseen and "turn_left" in unseen and "done" not in unseen and "approach" not in unseen
+
+
+def test_looking_is_asked_without_history():
+    assert "What you did" not in brain.eyes("Find the ball") and "Find the ball" in brain.eyes("Find the ball")
+
+
+def test_approach_uses_the_box_from_the_look():
+    seen = {"things": "ball", "goal_in_view": True, "bbox_2d": [0, 0, 100, 600]}
+    d = brain.parse('{"plan": "p", "act": "approach"}', ["approach"], seen=seen)
+    assert (d["x"], d["y"], d["see"]) == (50, 600, "ball")
+
+
+def test_scan_describes_every_view_before_choosing():
+    s = brain.schema(["face"], ["A", "B", "C"])
+    assert list(s["properties"])[:3] == ["A", "B", "C"] and s["required"][-1] == "view"
+
+
+def test_goal_in_view_can_still_turn_away_from_a_bump():
+    opts = brain.schema(["turn_left", "back_up"], goal_seen=True)["anyOf"]
+    assert "turn_left" in names(opts)
+
+
+def test_parse_checks_and_clamps():
+    d = brain.parse(json.dumps({"see": "a", "plan": "b", "act": "go", "to": "door", "x": 5000, "y": 600}), ["go"])
+    assert d["x"] == 1000 and d["say"] == "" and brain.describe_action(d) == "go: door"
+    for bad in ({"act": "go", "x": 1}, {"act": "fly"}, {"act": "turn_left", "degrees": None}):
+        with pytest.raises(ValueError):
+            brain.parse(json.dumps(bad), ["go", "turn_left"])
+    with pytest.raises(ValueError):
+        brain.parse('{"act": "face", "view": "Z"}', ["face"], ["A", "B"])
+
+
+def test_box_becomes_the_floor_contact_point():
+    answer = {"see": "", "goal_in_view": True, "plan": "", "act": "approach", "to": "ball", "bbox_2d": [100, 400, 201, 560]}
+    d = brain.parse(json.dumps(answer), ["approach"])
+    assert (d["x"], d["y"], d["to"]) == (150, 560, "ball")
+    with pytest.raises(ValueError):
+        brain.parse(json.dumps({**answer, "bbox_2d": [1, 2]}), ["approach"])

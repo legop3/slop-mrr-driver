@@ -1,0 +1,114 @@
+import asyncio
+import io
+
+import pytest
+from PIL import Image
+
+from slopdriver.agent import Agent, contact_sheet, resize
+from slopdriver.store import Store
+
+
+def picture(w=640, h=360):
+    out = io.BytesIO()
+    Image.new("RGB", (w, h)).save(out, "JPEG")
+    return out.getvalue()
+
+
+@pytest.fixture
+def agent(tmp_path):
+    a = Agent(Store(tmp_path / "t.sqlite"), None, tmp_path)
+    a.mrr.live_state = {"docked": False, "drivingMode": True}
+    return a
+
+
+def did(agent, *actions):
+    agent.history.clear()
+    agent.history.extend({"did": a, "result": "", "plan": ""} for a in actions)
+    return agent.actions()
+
+
+def test_normal_choices(agent):
+    assert {"approach", "go", "turn_left", "turn_right", "back_up", "look_around"} <= set(did(agent))
+
+
+def test_after_a_turn_it_drives_or_looks_around(agent):
+    assert "turn_left" in did(agent, "turn_right 90", "go: floor")
+    acts = did(agent, "turn_right 90")
+    assert "turn_left" not in acts and "turn_right" not in acts and "look_around" in acts and "go" in acts
+
+
+def test_never_asks_for_a_second_scan_right_after_one(agent):
+    assert "look_around" not in did(agent, "look_around", "face view B")
+
+
+def test_scan_comes_back_after_driving_on(agent):
+    agent.looked.append((0, 0))
+    assert "look_around" not in did(agent, "go: floor")
+    assert "look_around" in did(agent, "turn_left 90", "turn_left 90")
+    agent.odo.x = 1.5
+    assert "look_around" in did(agent, "go: floor")
+
+
+def test_bumped_rover_cannot_choose_forward(agent):
+    agent.contacts.active = {"bumpLeft"}
+    acts = did(agent, "go: floor")
+    assert "go" not in acts and "approach" not in acts and "back_up" in acts
+
+
+def test_there_is_always_a_way_to_move(agent):
+    agent.contacts.active = {"bumpLeft"}
+    for h in (["turn_left 90"] * 3, ["look_around", "face view A"], ["turn_left 9", "face view A"]):
+        assert "back_up" in did(agent, *h)
+
+
+def test_docking_is_a_last_resort(agent):
+    assert "dock" not in did(agent)
+    agent.store.save({"mission_goal": "Park on your dock"})
+    assert "dock" in did(agent)
+    agent.mrr.live_state["battery"] = {"critical": True}
+    assert did(agent) == ["dock"]
+    after_failing = did(agent, "dock")
+    assert "dock" not in after_failing and "go" in after_failing
+
+
+def test_docked_rover_can_only_undock_or_wait(agent):
+    agent.mrr.live_state = {"docked": True}
+    assert agent.actions() == ["undock", "wait"]
+    agent.store.save({"mission_goal": "park"})
+    assert agent.actions() == ["undock", "wait", "done"]
+
+
+def test_own_remarks_reach_the_model_only_as_part_of_a_conversation(agent):
+    for i, (who, mine) in enumerate([("me", True), ("me", True), ("Ann", False), ("me", True), ("me", True)]):
+        agent.mrr.chat.append({"seq": i, "name": who, "text": str(i), "mine": mine})
+    assert [c["text"] for c in agent._chat()] == ["2", "3"]
+
+
+def test_only_answers_chat_that_is_about_it(agent):
+    def hears(text):
+        agent.mrr.chat_seq += 1
+        agent.mrr.chat.append({"seq": agent.mrr.chat_seq, "name": "Ann", "text": text, "mine": False})
+        return agent._addressed()
+    assert not hears("my inverter is broken")
+    assert not hears("the bottom is ok")
+    assert hears("hey slopdriver, go left")
+    assert hears("no the other left")
+
+
+def test_pictures(agent):
+    assert Image.open(io.BytesIO(resize(picture(), 960))).size == (960, 540)
+    assert Image.open(io.BytesIO(contact_sheet({"A": (picture(), 0), "B": (picture(), 1)}))).size[0] == 800
+
+
+def test_stopping_also_stops_homing(agent, monkeypatch):
+    sent = []
+
+    async def command(kind, data=None):
+        sent.append(kind)
+    monkeypatch.setattr(agent.mrr, "command", command)
+    monkeypatch.setattr(agent.mrr, "permitted", lambda: True)
+    asyncio.run(agent.void("stopped by the operator"))
+    assert sent == []
+    agent.mrr.live_dock = {"phase": "seeking"}
+    asyncio.run(agent.void("stopped by the operator"))
+    assert sent == ["undock"]

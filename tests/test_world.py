@@ -1,0 +1,65 @@
+import math
+
+import pytest
+
+from slopdriver.world import MM_PER_COUNT, Contacts, Odometry, Place, angle_words, direction
+
+
+def enc(l, r):
+    return {"encoderCountsLeft": l, "encoderCountsRight": r}
+
+
+def test_encoders_straight_and_turn():
+    o = Odometry(.235)
+    o.update(enc(0, 0))
+    o.update(enc(1000, 1000))
+    assert o.x == pytest.approx(MM_PER_COUNT) and o.heading == 0
+    quarter = math.pi / 2 * .235 / 2 * 1000 / MM_PER_COUNT
+    o.update(enc(1000 - round(quarter), 1000 + round(quarter)))
+    assert math.degrees(o.heading) == pytest.approx(90, abs=.3)      # left is positive
+
+
+def test_encoder_rollover_reset_and_lost_packets():
+    o = Odometry()
+    o.update(enc(32700, 32700))
+    o.update(enc(-32736, -32736))
+    assert o.x == pytest.approx(100 * MM_PER_COUNT / 1000)
+    before = o.pose
+    o.update(enc(0, 9000))           # counter reset, not a 4 m jump
+    assert o.pose == before
+
+
+def test_falls_back_to_distance_and_angle():
+    o = Odometry()
+    o.update({"distanceMm": 100, "angleDeg": 90})
+    assert math.degrees(o.heading) == pytest.approx(90)
+    assert o.source == "distance/angle"
+
+
+def test_permanently_triggered_sensors_are_ignored_only_after_moving():
+    c = Contacts()
+    s = {"cliffLeft": True, "bumpsAndWheelDrops": {"bumpLeft": True}}
+    c.update(s, 0)
+    c.update(s, .1)
+    assert c.cliff and c.bump == "front-left"
+    c.update(s, .4)
+    assert not c.cliff and not c.bump and c.stuck == {"cliffLeft", "bumpLeft"}
+    c.update({}, .5)                 # it can change after all, so trust it again
+    c.update(s, .5)
+    assert c.cliff
+
+
+def test_words():
+    assert [direction(b) for b in (0, 90, 180, -90, 45)] == ["ahead", "left", "behind", "right", "ahead-left"]
+    assert angle_words(62) == "60 degrees to your left"
+    assert angle_words(-118) == "120 degrees to your right"
+    assert angle_words(5) == "straight ahead"
+
+
+def test_place_reports_relative_to_where_the_rover_faces_now():
+    p = Place()
+    p.landmark("Red Ball", 2, 0)
+    assert "red ball is straight ahead, about 2 m" in " ".join(p.describe((0, 0, 0)))
+    assert "red ball is 90 degrees to your right" in " ".join(p.describe((0, 0, math.pi / 2)))
+    p.bump((0, 0, 0), "front")
+    assert "behind 0.2 m" in " ".join(p.describe((0, 0, math.pi)))
