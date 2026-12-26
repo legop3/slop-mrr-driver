@@ -81,3 +81,10 @@ def test_no_model_decision_means_no_motion():
             await r.pilot.tick()
     asyncio.run(idle())
     assert r.sent == []
+
+
+def test_push_carries_on_after_touching_and_only_then():
+    rig = Rig(wall=.6)
+    move = asyncio.run(rig.run(Move("go", target=(1.5, 0), push=.2)))
+    assert move.ok and move.touched is not None and not rig.place.bumps
+    assert rig.odo.travelled - move.touched == pytest.approx(.2, abs=.03)

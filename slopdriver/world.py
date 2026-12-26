@@ -3,6 +3,7 @@
 Everything here is bookkeeping handed to the model as facts. Nothing in this
 file chooses where to go. Metres and radians; x forward, y left at the start.
 """
+import colorsys
 import math
 import time
 from collections import deque
@@ -22,6 +23,22 @@ def direction(bearing):
     """Words for a bearing in degrees, left positive."""
     names = ("ahead", "ahead-left", "left", "behind-left", "behind", "behind-right", "right", "ahead-right")
     return names[round((bearing % 360) / 45) % 8]
+
+
+def colour_name(code):
+    """A plain word for a colour like #E303FC, or ""."""
+    try:
+        r, g, b = (int(str(code).lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except ValueError:
+        return ""
+    hue, sat, val = colorsys.rgb_to_hsv(r, g, b)
+    if val < .2:
+        return "black"
+    if sat < .15:
+        return "white" if val > .8 else "grey"
+    names = ((15, "red"), (42, "orange"), (68, "yellow"), (165, "green"), (195, "turquoise"), (255, "blue"), (315, "purple"), (345, "pink"), (361, "red"))
+    name = next(n for limit, n in names if hue * 360 < limit)
+    return ("dark " if val < .5 else "pale " if sat < .55 else "") + name
 
 
 def angle_words(bearing):
@@ -101,6 +118,7 @@ class Contacts:
         self.since = {}
         self.stuck = set()
         self.active = set()
+        self.pushing = False      # shoving something: a bumper that stays pressed is normal then
 
     def update(self, sensors, travelled):
         b = sensors.get("bumpsAndWheelDrops") or {}
@@ -110,6 +128,8 @@ class Contacts:
             if k not in flags:
                 del self.since[k]
                 self.stuck.discard(k)
+        if self.pushing:
+            self.since = {k: v for k, v in self.since.items() if not k.startswith("bump")}
         for k in flags:
             if travelled - self.since.setdefault(k, travelled) > self.STUCK:
                 self.stuck.add(k)
@@ -140,6 +160,7 @@ class Place:
         self.bumps = deque(maxlen=12)
         self.landmarks = {}
         self.looks = deque(maxlen=40)       # poses pictures were judged from
+        self.things = deque(maxlen=24)      # (name, floor points, time): what it boxed lately
 
     def looked(self, pose):
         self.looks.append(pose)
@@ -151,6 +172,32 @@ class Place:
     def bump(self, pose, side, kind="bumped"):
         a = pose[2] + {"front-left": .6, "front-right": -.6}.get(side, 0)
         self.bumps.append((pose[0] + .2 * math.cos(a), pose[1] + .2 * math.sin(a), kind, time.monotonic()))
+
+    def see_things(self, fresh):
+        """Add newly boxed things. A new sighting replaces older ones of the same thing."""
+        def middle(points):
+            return points[len(points) // 2]
+        kept = [t for t in self.things if not any(math.dist(middle(t[1]), middle(f[1])) < .6 for f in fresh)]
+        self.things.clear()
+        self.things.extend(kept + fresh)
+
+    def first_on_the_way(self, start, angle, reach, skip=None, now=None, memory=12, half=.2, around=.3):
+        """The first thing boxed in the last seconds that a straight drive would hit: (metres to it, name), or None.
+
+        Reaches back a little, because the thing it is about to clip has often
+        just left the picture. skip is a spot it wants to touch, and things within `around` of it don't count.
+        """
+        now, first = time.monotonic() if now is None else now, None
+        c, s = math.cos(angle), math.sin(angle)
+        for name, points, t in self.things:
+            if now - t > memory or skip and any(math.dist(p, skip) < around for p in points):
+                continue
+            for x, y in points:
+                dx, dy = x - start[0], y - start[1]
+                along = dx * c + dy * s
+                if 0 < along < reach + half and abs(dy * c - dx * s) < half and (first is None or along < first[0]):
+                    first = along, name
+        return first
 
     def landmark(self, name, x, y):
         name = name.strip().lower()[:40]

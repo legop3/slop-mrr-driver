@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from slopdriver.world import MM_PER_COUNT, Contacts, Odometry, Place, angle_words, direction
+from slopdriver.world import MM_PER_COUNT, Contacts, Odometry, Place, angle_words, direction, colour_name
 
 
 def enc(l, r):
@@ -73,3 +73,15 @@ def test_line_back_into_a_fresh_bump_is_recognised():
     assert not p.in_the_way((-.5, 0), (.5, 1.2), now)  # well to the side
     assert not p.in_the_way((0, 0), (-1, 0), now)      # driving away from it
     assert not p.in_the_way((-.5, 0), (1, 0), now + 100)
+
+
+def test_colours_get_plain_names():
+    assert [colour_name(c) for c in ("#FFF94F", "#E303FC", "#12FA0A", "#8AFF97", "#101010", "", None, "teal")] == [
+        "yellow", "purple", "green", "pale green", "black", "", "", ""]
+
+
+def test_a_new_sighting_replaces_the_old_one():
+    p = Place()
+    p.see_things([("bag", [(1, 0)], 0), ("box", [(3, 0)], 0)])
+    p.see_things([("blue bag", [(1.3, .2)], 1)])
+    assert [t[0] for t in p.things] == ["box", "blue bag"]

@@ -22,6 +22,8 @@ class Move:
     start: tuple = (0, 0, 0)
     began: float = 0.0
     planned: float = 0.0            # go: metres to cover at the start
+    push: float = 0.0               # go: keep going this far after touching something
+    touched: float | None = None    # go: distance counter when it touched
     result: str = ""
     ok: bool = False
     done: asyncio.Event = field(default_factory=asyncio.Event)
@@ -100,6 +102,10 @@ class Pilot:
         if kind != "back" and any(k.startswith("cliff") for k in new):
             self.place.bump(self.odo.pose, "front", "drop-off")
             return "stopped at a drop-off in the floor right in front"
+        if self.move.push:
+            if c.bump and self.move.touched is None:
+                self.move.touched = self.odo.travelled
+            return ""
         if kind != "back" and any(k.startswith("bump") for k in new):
             side = c.bump or "front"
             self.place.bump(self.odo.pose, side)
@@ -126,13 +132,15 @@ class Pilot:
             return -v, -v
         dx, dy = m.target[0] - x, m.target[1] - y
         d = math.hypot(dx, dy)
+        if m.touched is not None and self.odo.travelled - m.touched >= m.push:
+            return None
         err = wrap(math.atan2(dy, dx) - h)
         if d < .06 or d < .25 and abs(err) > 1.0:
             return None
         if abs(err) > .45:
             v = math.copysign(max(45, min(spin_max, abs(err) * 170)), err)
             return -v, v
-        v = max(70, min(self.cruise, d * 700, 90 if self.near() else 1000))
+        v = max(70, min(self.cruise, d * 700, 90 if self.near() and not m.push else 1000, 150 if m.push else 1000))
         w = max(-1.2, min(1.2, 2.2 * err)) * base / 2
         return v - w, v + w
 

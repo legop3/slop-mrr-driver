@@ -3,6 +3,7 @@ import json
 import pytest
 
 from slopdriver import brain
+from slopdriver.grammar import to_grammar
 
 ALL = ["approach", "go", "turn_left", "turn_right", "back_up", "look_around", "wait", "done"]
 
@@ -29,8 +30,8 @@ def test_looking_is_asked_without_history():
 
 
 def test_approach_uses_the_box_from_the_look():
-    seen = {"things": "ball", "goal_in_view": True, "bbox_2d": [0, 0, 100, 600]}
-    d = brain.parse('{"plan": "p", "act": "approach"}', ["approach"], seen=seen)
+    seen = {"doubt": "a ball", "goal_in_view": True, "bbox_2d": [0, 0, 100, 600]}
+    d = brain.parse('{"things": [{"label": "ball", "bbox_2d": [0, 0, 99, 600]}], "plan": "p", "act": "approach"}', ["approach"], seen=seen)
     assert (d["x"], d["y"], d["see"]) == (50, 600, "ball")
 
 
@@ -45,8 +46,8 @@ def test_goal_in_view_can_still_turn_away_from_a_bump():
 
 
 def test_parse_checks_and_clamps():
-    d = brain.parse(json.dumps({"see": "a", "plan": "b", "act": "go", "to": "door", "obstacle": "box", "bbox_2d": [1, 2, 3, 4], "x": 5000, "y": 600}), ["go"])
-    assert d["x"] == 1000 and d["say"] == "" and brain.describe_action(d) == "go: door"
+    d = brain.parse(json.dumps({"things": [{"label": "box", "bbox_2d": [1, 2, 3, 4]}, {"label": "purple rug", "bbox_2d": [0, 0, 9, 9]}], "plan": "b", "act": "go", "to": "door", "x": 5000, "y": 600}), ["go"])
+    assert d["x"] == 1000 and d["say"] == "" and d["see"] == "box, purple rug" and d["boxes"] == [("box", [1, 2, 3, 4])] and brain.describe_action(d) == "go: door"
     for bad in ({"act": "go", "x": 1}, {"act": "fly"}, {"act": "turn_left", "degrees": None}):
         with pytest.raises(ValueError):
             brain.parse(json.dumps(bad), ["go", "turn_left"])
@@ -63,6 +64,12 @@ def test_box_becomes_the_floor_contact_point():
 
 
 def test_coordinates_are_not_a_name():
-    answer = {"plan": "", "act": "go", "to": "[600, 500, 910, 750]", "obstacle": "", "bbox_2d": [0, 0, 1, 1], "x": 500, "y": 600}
+    answer = {"plan": "", "act": "go", "to": "[600, 500, 910, 750]", "x": 500, "y": 600}
     assert brain.parse(json.dumps(answer), ["go"])["to"] == ""
     assert brain.parse(json.dumps({**answer, "to": "TV"}), ["go"])["to"] == "TV"
+
+
+def test_grammar_allows_no_wasted_space():
+    g = to_grammar(brain.schema(["go", "back_up"], talk=False))
+    assert '"\\"act\\": " "\\"go\\""' in g and "\\n" not in g.split("char ::=")[0]
+    assert g.startswith("root ::= ") and '({"' not in g

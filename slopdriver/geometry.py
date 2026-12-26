@@ -8,14 +8,14 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 @dataclass(frozen=True)
 class Lens:
     hfov: float = 110.0      # horizontal field of view, degrees
     model: str = "pinhole"   # or "fisheye" (equidistant), for very wide lenses
-    height: float = 0.11     # camera height above the floor, metres
+    height: float = 0.10     # camera height above the floor, metres
     pitch: float = 0.0       # camera tilt, degrees, positive looks up
 
     def ray(self, x, y, aspect):
@@ -31,6 +31,29 @@ class Lens:
         t = math.radians(self.pitch)
         return rx, rz * math.sin(t) - ry * math.cos(t), rz * math.cos(t) + ry * math.sin(t)
 
+    def rays(self, x, y, aspect):
+        """ray() for whole arrays of points."""
+        u, v, half = 2 * x - 1, (2 * y - 1) / aspect, math.radians(self.hfov / 2)
+        if self.model == "fisheye":
+            r = np.maximum(np.hypot(u, v), 1e-9)
+            k = np.sin(r * half) / r
+            rx, ry, rz = u * k, v * k, np.cos(r * half)
+        else:
+            rx, ry, rz = u, v, np.full_like(u, 1 / math.tan(half))
+        t = math.radians(self.pitch)
+        return rx, rz * math.sin(t) - ry * math.cos(t), rz * math.cos(t) + ry * math.sin(t)
+
+    def pixels(self, right, up, fwd, aspect):
+        """The way back: image points (0..1) where these directions show up. Off the picture is outside 0..1."""
+        t, half = math.radians(self.pitch), math.radians(self.hfov / 2)
+        ry, rz = fwd * math.sin(t) - up * math.cos(t), fwd * math.cos(t) + up * math.sin(t)
+        if self.model == "fisheye":
+            flat = np.maximum(np.hypot(right, ry), 1e-9)
+            k = np.arctan2(flat, rz) / half / flat
+        else:
+            k = np.where(rz > 1e-3, 1 / np.maximum(rz, 1e-3) / math.tan(half), 1e3)
+        return (right * k + 1) / 2, (ry * k * aspect + 1) / 2
+
     def floor_point(self, x, y, aspect):
         """(bearing, distance) of the floor at an image point. Distance is inf at or above the horizon."""
         right, up, fwd = self.ray(x, y, aspect)
@@ -39,22 +62,11 @@ class Lens:
         return math.degrees(math.atan2(-right, fwd)), distance
 
 
-def blocked_after(lens, box, target, aspect, half=.2):
-    """How far the rover can go toward a floor spot before a boxed thing is in its way, in metres.
-
-    box is x1, y1, x2, y2 and target x, y, all 0..1. half is half the rover's
-    width with a little room. inf when the thing stands clear of the path.
-    """
-    bearing, reach = lens.floor_point(*target, aspect)
-    first, (x1, y1, x2, y2) = math.inf, box
-    for i in range(17):
-        b, d = lens.floor_point(x1 + (x2 - x1) * i / 16, max(y1, y2), aspect)
-        if math.isfinite(d):
-            off = math.radians(b - bearing)
-            along = d * math.cos(off)
-            if 0 < along < reach + half and abs(d * math.sin(off)) < half:
-                first = min(first, along)
-    return first
+def footprint(lens, box, aspect):
+    """Where a boxed thing (x1, y1, x2, y2, all 0..1) meets the floor: [(bearing, metres)] along its bottom edge."""
+    x1, y1, x2, y2 = box
+    points = [lens.floor_point(x1 + (x2 - x1) * i / 16, max(y1, y2), aspect) for i in range(17)]
+    return [p for p in points if p[1] < 4]
 
 
 def _gray(jpeg, width=160):
@@ -63,12 +75,12 @@ def _gray(jpeg, width=160):
         return np.asarray(im.resize((width, round(width * im.height / im.width))), dtype=np.float32)
 
 
-def fit_lens(before, after, turned):
-    """Measure the lens from the rover's own turn on the spot.
+def lens_scores(before, after, turned):
+    """Evidence about the lens from one turn of the rover on the spot.
 
     `turned` is the odometry heading change in degrees (left positive). Every
-    candidate lens predicts how the picture should have shifted; the best match
-    wins. Returns (hfov, model, score) or None when the pictures can't tell.
+    candidate lens predicts how the picture should have shifted. Returns how well
+    each one matches, {(hfov, model): -1..1}, or None when the pictures can't tell.
     """
     if not 8 <= abs(turned) <= 40:
         return None
@@ -82,7 +94,7 @@ def fit_lens(before, after, turned):
     u, v = 2 * (xs + .5) / w - 1, (2 * (ys + .5) / h - 1) * h / w
     s, c = math.sin(math.radians(turned)), math.cos(math.radians(turned))
     target = b[ys, xs]
-    scores = []
+    scores = {}
     for model, fovs in (("pinhole", range(40, 131, 3)), ("fisheye", range(80, 191, 3))):
         for fov in fovs:
             half = math.radians(fov / 2)
@@ -113,11 +125,74 @@ def fit_lens(before, after, turned):
             p, q = p - p.mean(), q - q.mean()
             d = math.sqrt(float((p * p).sum() * (q * q).sum()))
             if d > 1:
-                scores.append((float((p * q).sum()) / d, fov, model))
+                scores[fov, model] = float((p * q).sum()) / d
     if len(scores) < 5:
         return None
-    best = max(scores)
+    best = max(scores.values())
     # A flat score curve means a blank wall: nothing was measured.
-    if best[0] < .7 or best[0] - float(np.median([x[0] for x in scores])) < .12:
+    if best < .7 or best - float(np.median(list(scores.values()))) < .12:
         return None
-    return best[1], best[2], round(best[0], 3)
+    return scores
+
+
+def best_fit(turns):
+    """The candidate that explains all measurements together best."""
+    shared = set.intersection(*(set(t) for t in turns)) if turns else ()
+    return max(shared, key=lambda k: sum(t[k] for t in turns), default=None)
+
+
+def settled(turns, need=4, spread=8):
+    """The lens (or camera height, or anything scored like it) once there is enough evidence, else None.
+
+    Enough means that leaving out any single turn would not change the answer,
+    so one bad measurement can't decide it.
+    """
+    best = best_fit(turns) if len(turns) >= need else None
+    if not best:
+        return None
+    others = [best_fit(turns[:i] + turns[i + 1:]) for i in range(len(turns))]
+    return best if all(o and o[1] == best[1] and abs(o[0] - best[0]) <= spread for o in others) else None
+
+
+def _texture(jpeg, width=240):
+    """Fine detail only: the rover's own lamp moves along with it and would vote for "no movement"."""
+    with Image.open(io.BytesIO(jpeg)) as im:
+        im = im.convert("L").resize((width, round(width * im.height / im.width)))
+        return np.asarray(im, np.float32) - np.asarray(im.filter(ImageFilter.GaussianBlur(9)), np.float32)
+
+
+def floor_scores(before, after, forward, turned, lens):
+    """Evidence about how high the camera sits and how it is tilted, from one short straight drive.
+
+    The nearer the camera is to the floor, the faster the floor streams past.
+    forward is metres, turned degrees. Returns {(height in cm, tilt in degrees): -1..1},
+    or None when the floor is too plain to tell.
+    """
+    a, b = _texture(before), _texture(after)
+    if a.shape != b.shape:
+        return None
+    h, w = b.shape
+    ys, xs = np.mgrid[int(h * .62):int(h * .97), int(w * .3):int(w * .7)]      # floor, clear of padded arms
+    x, y = (xs + .5) / w, (ys + .5) / h
+    target, scores = b[ys, xs], {}
+    s, c = math.sin(math.radians(turned)), math.cos(math.radians(turned))
+    for tilt in range(-6, 7, 2):
+        view = Lens(lens.hfov, lens.model, 1, tilt)
+        right, up, fwd = view.rays(x, y, w / h)
+        down = np.maximum(-up, 1e-3)
+        for cm in range(5, 31):
+            k = cm / 100 / down                       # where these pixels meet the floor, seen from the new spot
+            r, f = right * k, fwd * k
+            px, py = view.pixels(r * c - f * s, np.full_like(r, -cm / 100), f * c + r * s + forward, w / h)
+            px, py = px * w - .5, py * h - .5
+            ok = (up < -.02) & (px > 0) & (px < w - 1) & (py > 0) & (py < h - 1)
+            if ok.sum() < target.size * .1:
+                continue
+            p, q = a[py[ok].round().astype(int), px[ok].round().astype(int)], target[ok]
+            p, q = p - p.mean(), q - q.mean()
+            d = math.sqrt(float((p * p).sum() * (q * q).sum()))
+            if d > 1:
+                scores[cm, tilt] = float((p * q).sum()) / d
+    if len(scores) < 20 or max(scores.values()) < .4:
+        return None
+    return scores

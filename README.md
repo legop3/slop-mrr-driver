@@ -20,7 +20,7 @@ The model needs about 3.7 GB of free GPU memory. The container is capped at 3 GB
 
 ## How it drives
 
-The model gets the current camera picture and a short plain-text description of its situation, and answers with one action. That takes about 2 seconds when exploring and 3 on a mission:
+The model gets the current camera picture and a short plain-text description of its situation, and answers with one action. That takes about 3.5 seconds when exploring and 5 on a mission:
 
 | Action | What the model decides |
 | --- | --- |
@@ -29,11 +29,14 @@ The model gets the current camera picture and a short plain-text description of 
 | `turn_left`, `turn_right` | How many degrees to spin on the spot |
 | `back_up` | How many centimetres to reverse |
 | `look_around` | Spin a full circle, then choose a direction from the pictures |
+| `push` | Boxes a light, loose thing in front of it; the rover shoves it half a metre |
+| `look_up` | Tilts the camera up, describes what is there, and levels it again |
+| `laser` | Points its laser straight ahead for 4 seconds |
 | `wait`, `dock`, `undock`, `headlight`, `done` | |
 
 Small vision models are poor at inventing wheel speeds but good at pointing at what they see, so pointing is the steering wheel. While the rover is still rolling, the next decision is already being made, so on open floor it keeps moving.
 
-On a mission every step is two questions to the same model. First, with only the picture: what is here, is the goal visible, and where. Then, with that answer and the history: what to do. Asked in one go, it tends to see whatever it was hoping to find.
+On a mission every step is two questions to the same model. First, with only the picture: what looks most like the goal, what else could that be, is it really the goal, and where. Then, with that answer and the history: what to do. Asked in one go, it tends to see whatever it was hoping to find, and making it voice a doubt first more than doubled how often the yes or no was right on a small set of real pictures.
 
 There is no separate object detector. The boxes and points are text the language model writes after looking at the picture.
 
@@ -44,7 +47,7 @@ The model chooses every destination, turn and reverse. There is no path planner,
 Code does four things:
 
 1. **Converts** the chosen pixel to a heading and distance, and holds that line using the wheel encoders.
-2. **Stops** on a bump, a drop-off, a lifted wheel, stuck wheels, a stale camera or sensors, or the end of its turn. It only stops. Getting out again is up to the model.
+2. **Stops** on a bump, a drop-off, a lifted wheel, stuck wheels, a stale camera or sensors, or the end of its turn. It only stops (`push` is allowed to touch things, and ends by itself). Getting out again is up to the model.
 3. **Remembers** measurements, and what people in chat say about the mission, and states them as facts: where it has been, what it hit, where the thing it saw is now ("red ball is 60 degrees to your left, about 2 m"), which directions it has already looked.
 4. **Offers only actions that are possible right now.** Forward is not on the list while the bumper is pressed. If the model said it can see its goal, spinning away is off the list; if it said it cannot, driving up to it is. After a turn it has to drive, back up or look around before turning again. At critical battery it has to try docking.
 
@@ -56,13 +59,19 @@ It chooses its own name after driving around for a bit, may change it every few 
 
 It can add a camera picture to a chat message, and does when it finishes a mission. Pictures go to [Litterbox](https://litterbox.catbox.moe), a free public host: anyone with the link can see them, and they are deleted after 3 days. Turn this off in Settings.
 
-Before each move to a spot, the model also boxes the obstacle nearest the path. If the rover is too wide to pass, it stops short of the thing or the model has to pick again.
+It makes a remark of its own at most every 75 seconds while people are chatting, and every 4 minutes otherwise. Answers to people come right away.
+
+With every decision the model also boxes the two or three nearest things on the floor. They are kept on a floor plan for 12 seconds, because the thing it is about to clip has often just left the picture. If the rover is too wide to pass one, it stops short of it, or the move is refused, the model is told which part of the picture has room, and it picks again.
+
+It knows the other robots by name, colour and driver from MRR's list. It can't reliably tell two similar greens apart, and coloured room light doesn't help.
 
 A mission only ends when a second, separate look at the picture agrees that the goal is there and close. That suits "find" and "go to" missions; clear open-ended ones yourself. A move that would run straight back into something it just hit is refused, and the model is told why. When the touchless bumper senses something in front, the rover slows down.
 
 ### Camera
 
-Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. Once four measurements agree, the result is saved per rover and kept. Until then it assumes 110 degrees. Set the camera height in Settings if it isn't about 20 cm: too low and it stops short of things, too high and it drives into them.
+Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. It adds up the evidence from several turns and accepts the answer once no single turn could change it. Then it does the same for the camera's height and tilt, from how fast the floor streams past on straight drives. Both are saved per rover. Until then it assumes 110 degrees and 10 cm. These numbers matter: with the height set to twice the real one, everything looks twice as far away and it drives into things.
+
+The camera is levelled whenever it takes over a rover, because whoever drove before may have left it tilted.
 
 Bumper or cliff sensors that are permanently on are detected and ignored once the rover has moved 25 cm with them still on. The dashboard lists them.
 
@@ -96,7 +105,8 @@ python -m pytest
 | `slopdriver/agent.py` | The look, decide, act loop |
 | `slopdriver/pilot.py` | Carries out one move, and stops |
 | `slopdriver/world.py` | Odometry, trail, bumps, noted things |
-| `slopdriver/geometry.py` | Pixel to floor position, lens measurement |
+| `slopdriver/geometry.py` | Pixel to floor position, lens and camera height measurement |
+| `slopdriver/grammar.py` | Keeps the answers valid and compact |
 | `slopdriver/mrr.py` | MRR connection, camera, chat, commands |
 | `slopdriver/photos.py` | Shares a camera picture as a link |
 | `slopdriver/llm.py` | Model download, llama-server, requests |

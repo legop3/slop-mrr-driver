@@ -9,20 +9,23 @@ import os
 import pathlib
 import re
 import time
-from collections import deque
+from collections import Counter, deque
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageStat
 
 from . import brain, photos
-from .geometry import Lens, blocked_after, fit_lens
+from .geometry import Lens, footprint, floor_scores, lens_scores, settled
 from .llm import LLM
 from .mrr import MRR
 from .pilot import Move, Pilot
 from .store import FREE_ROAM
-from .world import LIGHTS, Contacts, Odometry, Place, direction
+from .world import LIGHTS, Contacts, Odometry, Place, colour_name, direction
 
 log = logging.getLogger("agent")
 LETTERS = "ABCDEFGH"
+PUSH = .5                    # metres to shove something
+CLEAR = .25                  # metres from the middle of the rover to a thing it stops for
+CAMERA_AHEAD = .14          # metres from the middle of the rover to its camera
 COMMON = set("find near next stop drive beside with that this then from your look goto where there back into over what please until them they have right left".split())
 
 
@@ -44,16 +47,20 @@ class Agent:
         self.scan = None                      # {letter: (jpeg, world heading)}
         self.looked = deque(maxlen=20)
         self.lens = Lens()
-        self.lens_votes = deque(maxlen=9)
+        self.lens_turns = deque(maxlen=12)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
         self.last_photo = -99
         self.sights = deque(maxlen=60)        # what it reported seeing, for finding a name
         self.request_read, self.mission_since = 0, time.monotonic()
         self.name_from = 15
         self.lens_locked, self.lens_tries = False, 0
+        self.floor_drives, self.floor_locked, self.floor_from = deque(maxlen=40), False, None
         self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
         self.left_dock_at = None
+        self._dark, self.saw_robot = (-1, False), False
+        self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
+        self.tally = Counter(forward=0, bumps=0, refused=0)
         self.seconds, self.latency = deque(maxlen=50), 2.5
         self.epoch = 0                        # bumped whenever pending decisions become void
         self.tasks, self.camera_task = [], None
@@ -81,13 +88,14 @@ class Agent:
         return any(type(v) in (int, float) and v > 250 for v in front)
 
     async def _permission_lost(self):
+        self.levelled = False
         if self.pilot.moving:
             await self.pilot.halt("stopped: not your turn to drive")
 
     # ---- lifecycle ---------------------------------------------------------
     def start(self):
         self.apply_settings()
-        self.tasks = [asyncio.create_task(t) for t in (self.llm.run(), self.pilot.run(), self._connection(), self._drive())]
+        self.tasks = [asyncio.create_task(t) for t in (self.llm.run(), self.pilot.run(), self._connection(), self._drive(), self._learn_floor())]
 
     async def stop(self):
         with contextlib.suppress(Exception):
@@ -101,7 +109,6 @@ class Agent:
         c = self.cfg
         self.mrr.settings = c
         self.odo.wheel_base = c["wheel_base_mm"] / 1000
-        self.lens = Lens(self.lens.hfov, self.lens.model, c["camera_height_cm"] / 100, self.lens.pitch)
         self.llm.use(c["model"])
 
     def new_mission(self, text, giver=""):
@@ -205,6 +212,29 @@ class Agent:
         self.epoch += 1
         await self.pilot.halt(reason)
         await self._cancel_docking()
+        await self._laser_off()
+
+    async def _laser_off(self):
+        if self.laser_on and self.mrr.permitted():
+            self.laser_on = False
+            with contextlib.suppress(Exception):
+                await self.mrr.command("laser", {"laser": {"action": "off"}})
+
+    async def _tilt(self, up=False):
+        """Level camera for driving, or tilted up for a look. Distances only hold when it is level."""
+        servo = self.mrr.info.get("cameraServo") or {}
+        level = servo.get("homeAngle") or 0
+        angle = min(servo.get("maxAngle") or 0, level + (45 if (servo.get("maxAngle") or 0) > 60 else 25)) if up else level
+        await self.mrr.command("servo", {"servo": {"angle": angle}})
+        await asyncio.sleep(.5)
+        await self._settle()
+
+    async def _level_camera(self):
+        """Whoever drove before may have left the camera tilted."""
+        if not self.levelled:
+            self.levelled = True
+            if (self.mrr.info.get("cameraServo") or {}).get("enabled"):
+                await self._tilt()
 
     async def _cancel_docking(self):
         """Homing runs on the rover itself and carries on by itself until told to stop.
@@ -263,13 +293,17 @@ class Agent:
             await asyncio.gather(self.camera_task, return_exceptions=True)
             self.camera_task = None
         self.mrr._forget_rover()
-        self.mrr.rover = rid
+        self.mrr.rover, self.levelled = rid, False
         self._new_place()
         if rid:
             saved = json.loads(self.store.get("lens:" + rid) or "null")
-            self.lens_votes.clear()
+            self.lens_turns.clear()
             self.lens_locked = bool(saved and saved[2:])
-            self.lens = Lens(*(saved or (110, "pinhole"))[:2], self.cfg["camera_height_cm"] / 100)
+            floor = json.loads(self.store.get("floor:" + rid) or "null")
+            self.floor_drives.clear()
+            self.floor_locked, self.floor_from = bool(floor), None
+            cm, tilt = floor or (10, 0)
+            self.lens = Lens(*(saved or (110, "pinhole"))[:2], cm / 100, tilt)
             self.camera_task = asyncio.create_task(self.mrr.camera(rid))
             self.event("rover", text=f"Driving {self.mrr.info.get('name') or rid}")
 
@@ -305,6 +339,8 @@ class Agent:
         results = [h["result"] for h in self.history]
         if len(last) > 1 and last[-1] == "back_up" and "bumped" in results[-2]:
             acts = [a for a in acts if a not in ("approach", "go")]
+        elif results and "Nothing ahead has room" in results[-1]:
+            acts = [a for a in acts if a not in ("go", "approach")]       # only a turn or backing up changes that
         # Turning again straight after a turn is where it starts to spin in
         # circles. Driving, or a proper look around, gets it further.
         if not (last and last[-1] in ("turn_left", "turn_right", "face")):
@@ -319,12 +355,61 @@ class Agent:
         asked = self.cfg["mission_goal"] + " ".join(c["text"] for c in self.mrr.chat if not c["mine"] and c["seq"] > self.mrr.chat_seq - 4)
         if not tried and (b["low"] or b["critical"] or "dock" in asked.lower()):
             acts.append("dock")
-        if (m.info.get("headlight") or {}).get("enabled"):
+        # Extras are offered when they make sense, so that they don't become a habit.
+        now, asked = time.monotonic(), asked.lower()
+        if "approach" in acts and last[-2:] != ["push:"] * 2 and last[-1:] != ["push:"]:
+            acts.append("push")
+        if (m.info.get("cameraServo") or {}).get("enabled") and last[-1:] != ["look_up"] and (now - self.last_up > 180 or "up" in asked.split()):
+            acts.append("look_up")
+        if (m.info.get("headlight") or {}).get("enabled") and last[-1:] != ["headlight"] and (
+                m.state.get("headlightOn") or self.dark or "light" in asked):
             acts.append("headlight")
+        if (m.info.get("laser") or {}).get("enabled") and last[-1:] != ["laser"] and (now - self.last_laser > 300 or "laser" in asked):
+            acts.append("laser")
         # After a rejected "done" it has to do something first.
         if self.cfg["mission_goal"] and not (last and last[-1] == "done"):
             acts.append("done")
         return acts
+
+    @property
+    def dark(self):
+        if self.mrr.frame_seq != self._dark[0] and self.mrr.frame:
+            with Image.open(io.BytesIO(self.mrr.frame)) as im:
+                im.draft("L", (120, 90))
+                self._dark = self.mrr.frame_seq, ImageStat.Stat(im.convert("L")).mean[0] < 45
+        return self._dark[1]
+
+    def _roster(self):
+        """Every robot on the server: name, colour, what it is up to."""
+        people = [u for u in (self.mrr.session or {}).get("users") or [] if isinstance(u, dict) and u.get("roverId")]
+        drivers = {str(u["roverId"]): str(u.get("nickname") or "")[:24] for u in people}
+        out = []
+        for r in self.mrr.roster:
+            rid = str(r.get("id"))
+            doing = ("driven by you" if rid == self.mrr.rover else "driven by " + drivers[rid] if drivers.get(rid)
+                     else "on its dock" if (r.get("docking") or {}).get("phase") in ("charging", "docked") else "nobody driving")
+            out.append({"name": r.get("name") or rid, "colour": r.get("color") or "", "doing": doing, "here": rid == self.mrr.rover,
+                        "battery": (r.get("batteryState") or {}).get("percentDisplay")})
+        return out
+
+    def _robots(self):
+        """Who the other robots are: people paint them in the colour they have in MRR."""
+        rows, own, robots = [], "", self._roster()
+        names = [colour_name(r["colour"]) for r in robots]
+        for r, colour in zip(robots, names):
+            if colour and "pale " + colour in names:
+                colour = "bright " + colour         # two greens need telling apart
+            if r["here"]:
+                own = f"You are {'the ' + colour + ' robot ' if colour else ''}{r['name']}."
+            else:
+                rows.append(f"{r['name']} ({colour + ', ' if colour else ''}{r['doing']})")
+        return " ".join(filter(None, [own, "The other robots here, by the colour of their shell or wrapped arms: " + "; ".join(rows) + ". Name one only when its shade clearly matches; otherwise just call it a robot." if rows else ""]))
+
+    def _robots_in_mission(self):
+        """Only when the mission is about one: otherwise it starts seeing robots everywhere."""
+        names = [str(r.get(k)) for r in self.mrr.roster for k in ("id", "name") if r.get(k)]
+        about = re.search(r"\b(robot|rover|roomba|" + "|".join(map(re.escape, names)) + r")", self.cfg["mission_goal"], re.I)
+        return self._robots() if about else ""
 
     def _names(self):
         names = {self.cfg["nickname"], str(self.mrr.info.get("name") or "robot"), "slop", "slop ?driver", "driver", "robot", "bot"}
@@ -338,6 +423,11 @@ class Agent:
                 self.talking_until = now + 45       # answers to its answer rarely repeat the name
         return self.mrr.chat_seq > self.chat_read and now < self.talking_until
 
+    def _chattiness(self):
+        """Seconds between remarks of its own: more often while people are around."""
+        heard = [m["at"] for m in self.mrr.chat if not m["mine"] and not m.get("bot") and m.get("at")]
+        return 75 if heard and time.monotonic() - heard[-1] < 600 else 240
+
     def _chat(self):
         # Its own remarks only matter as part of a conversation; left in on their
         # own they get copied instead of the picture being looked at.
@@ -349,7 +439,7 @@ class Agent:
         rows = rows[-6:]
         return [{"name": "you" if m["mine"] else m["name"], "text": re.sub(r"https?://\S+", "(link)", m["text"])[:200], "new": m["seq"] > self.chat_read} for m in rows]
 
-    def _situation(self, pose, views, seen=None):
+    def _situation(self, pose, views, seen=None, said=()):
         m, out, extra = self.mrr, [], []
         # On the dock the bumper and floor sensors press against the dock itself.
         if self.contacts.bump and not m.docked():
@@ -382,6 +472,13 @@ class Agent:
                              "Driving forward would park you again: turn far away from it first.")
         if (m.session or {}).get("mode") == "turns":
             extra.append("Drivers take short turns here, so use your time: keep moving.")
+        if m.state.get("headlightOn"):
+            extra.append("Your headlight is on.")
+        elif self.dark and not m.docked():
+            extra.append("The picture is very dark." + (" Your headlight is off." if (m.info.get("headlight") or {}).get("enabled") else ""))
+        for word, tool in (("laser", "laser"), ("look up", "look_up")):
+            if word in self.cfg["mission_goal"].lower() and tool in self.actions():
+                extra.append(f"Your mission is about {tool}: choose that action as soon as you face the right way.")
         half = round(min(self.lens.hfov, 150) / 2 / 5) * 5
         extra.append(f"The edges of the picture are {half} degrees left and right of straight ahead.")
         h = list(self.history)
@@ -392,11 +489,11 @@ class Agent:
         if views:
             # Choosing between views is about the pictures. History only makes it see what it hoped for.
             return brain.situation(mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=[], facts=[], chat=[],
-                                   hints=list(self.hints), sensors=out, place=self.place.describe(pose), battery="", views=views)
+                                   hints=list(self.hints), sensors=out, place=self.place.describe(pose), battery="", views=views, robots=self._robots_in_mission())
         self.chat_seen = m.chat_seq
         return brain.situation(
             mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=h, facts=self.store.facts(6),
-            chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver)
+            chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
 
     # ---- the loop ----------------------------------------------------------
     async def _drive(self):
@@ -412,6 +509,8 @@ class Agent:
                     else:
                         await asyncio.sleep(.3)
                     continue
+                if self.cfg["run_mode"] == "drive" and not self.mrr.docked():
+                    await self._level_camera()
                 await self._take_requests()
                 await self._maybe_choose_name()
                 await self._decide()
@@ -473,7 +572,7 @@ class Agent:
         """Send a chat message, with a picture (JPEG bytes) if there is one to share."""
         text = " ".join(re.sub(r"https?://\S+", "", str(text or "")).split())[:220]
         key = text.casefold()
-        gap = 6 if replying else 240
+        gap = 6 if replying else self._chattiness()
         if len(text) < 2 or key in self.said or time.monotonic() - self.last_said < gap:
             return
         self.said.append(key)
@@ -486,6 +585,7 @@ class Agent:
             else:
                 await self.mrr.say(f"{text} {link}".strip(), self.cfg["speak_aloud"])
             self.event("say", text=f"{text} {link}".strip())
+            self.talking_until = time.monotonic() + 40      # an answer may well not use its name
         except Exception as e:
             self.event("error", text="Chat failed: " + str(e)[:120])
 
@@ -516,22 +616,25 @@ class Agent:
         self.phase = "Driving and thinking" if rolling else "Thinking"
         if self.cfg["mission_goal"] and not scan and not self.mrr.docked():
             self.ai_frame = jpeg
-            seen = brain.parse_eyes(await self.llm.see(brain.EYES, brain.eyes(self.cfg["mission_goal"]), pictures, brain.EYES_SCHEMA, 120, .2))
+            seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(self.cfg["mission_goal"], self._robots_in_mission()), pictures, brain.EYES_SCHEMA, 130, .1))
             if epoch != self.epoch:
                 return
             actions = self.actions()            # it may have hit something meanwhile
-        text = self._situation(pose, views, seen)
-        self.ai_frame, self.ai_text = jpeg, text
         replying = self._addressed()
-        talk = replying or time.monotonic() - self.last_said > 240
+        talk = replying or time.monotonic() - self.last_said > self._chattiness()
+        text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
+        self.ai_frame, self.ai_text = jpeg, text
         shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"])
-        answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 230)
+        answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
         if self.record_dir:
             name = f"{time.strftime('%H%M%S')}-{self.decisions:04}"
             (self.record_dir / (name + ".jpg")).write_bytes(jpeg)
             (self.record_dir / (name + ".txt")).write_text(text + "\n\n" + json.dumps(d))
         self.sights.append(d["see"][:120])
+        # Names are only given right after it spotted a robot by itself; told them
+        # all the time, it recognises old friends in every pink tube.
+        self.saw_robot = not self.saw_robot and not scan and bool(re.search(r"\b(robot|roomba|rover)\b", d["see"], re.I))
         took = time.monotonic() - began
         self.seconds.append(took)
         self.latency += .3 * (took - self.latency)
@@ -540,10 +643,11 @@ class Agent:
         self.scan = None
         if not scan:
             self.place.looked(pose)
-        self.decision, self.decisions = {**d, "did": brain.describe_action(d)}, self.decisions + 1
+            self._note_things(d, pose)
+        self.decision, self.decisions = {**d, "did": brain.describe_action(d), "options": actions, "seconds": round(took, 1)}, self.decisions + 1
         self.chat_read = self.chat_seen
         if self.history and not scan:
-            self.history[-1]["saw"] = seen["things"] if seen else ""
+            self.history[-1]["saw"] = d["see"] if seen else ""
         if self.cfg["run_mode"] == "observe":
             self._record(d, "not carried out: observe mode", pose)
             await asyncio.sleep(2)
@@ -560,12 +664,14 @@ class Agent:
         pose = pose or self.odo.pose
         entry = {"did": brain.describe_action(d), "result": result, "plan": d["plan"], "pose": (pose[0], pose[1])}
         self.history.append(entry)
+        self.tally["refused"] += result.startswith("not driven")
         self.event("decision", see=d["see"], plan=d["plan"], did=entry["did"], result=result,
                    seconds=round(self.seconds[-1], 2) if self.seconds else None)
         return entry
 
     async def _move(self, d, move):
         """Start a move and stay until it ends, or is nearly over and it's time to look ahead."""
+        turned_from = None
         if move.kind == "turn" and not self.lens_locked and self.lens_tries < 20 and abs(move.heading - self.odo.heading) > math.radians(45):
             # Until the lens is measured, pause early in the turn: pictures a
             # small known angle apart are what the measurement needs.
@@ -578,9 +684,11 @@ class Agent:
                 await self._settle()
                 await self._learn_lens(before, self.mrr.frame, math.degrees(self.odo.heading - turned_from))
         before, before_heading = self.mrr.frame, self.odo.heading
+        began_at = self.odo.pose if turned_from is None else (*self.odo.pose[:2], turned_from)
         settled = move.kind != "go"
         self.pilot.cruise = self._cruise()
         self.pilot.start(move)
+        move.start = began_at
         entry = self._record(d, "still moving", self.odo.pose)
         self.phase = {"go": "Driving", "turn": "Turning", "back": "Backing up"}[move.kind]
 
@@ -589,10 +697,13 @@ class Agent:
             entry["result"] = self._outcome(move)
             if move.ok and d.get("short"):
                 entry["result"] += f"; stopped before {d['short']}, which was in the way"
+            if move.kind == "go":
+                self.tally["forward"] += 1
+                self.tally["bumps"] += "bumped" in entry["result"]
             self.event("result", did=entry["did"], result=entry["result"])
         task = asyncio.create_task(finish())
         while not move.done.is_set():
-            if not settled and self.pilot.eta() < self.latency * 1.15 and self.odo.source != "none":
+            if not settled and not move.push and self.pilot.eta() < self.latency * 1.15 and self.odo.source != "none":
                 return      # keep rolling; the next decision starts now
             await asyncio.sleep(.04)
         await task
@@ -626,44 +737,64 @@ class Agent:
             text = f"backed up {dist * 100:.0f} cm"
         else:
             text = f"drove {dist:.1f} m" + (", arrived" if m.result == "done" else "")
+            if m.push:
+                text = (f"touched it and pushed for {(self.odo.travelled - m.touched) * 100:.0f} cm" if m.touched is not None
+                        else f"drove {dist:.1f} m but touched nothing")
         return text if m.ok else text + ", then " + m.result
 
     async def _act(self, d, pose, headings, epoch):
         a = d["act"]
-        if a in ("go", "approach"):
+        if a in ("go", "approach", "push"):
             bearing, dist = self.lens.floor_point(d["x"] / 1000, d["y"] / 1000, self._aspect())
             if a == "approach":
                 # Remember where the thing itself is, so it can be found again after a detour.
                 guess = min(dist, 5)
                 self.place.landmark(d["to"], pose[0] + guess * math.cos(angle_of(pose, bearing)),
                                     pose[1] + guess * math.sin(angle_of(pose, bearing)))
-            if a == "go" and "box" in d:
-                gap = blocked_after(self.lens, [v / 1000 for v in d["box"]], (d["x"] / 1000, d["y"] / 1000), self._aspect())
-                thing = d["obstacle"] or "something"
-                if gap < .7:
+            in_path = self._first_hit(pose, bearing, dist, {"approach": .3, "push": .12}.get(a, 0))
+            if a == "push" and in_path:
+                if in_path[0] < dist + CAMERA_AHEAD - .1:
+                    in_path = 0, in_path[1]             # it would climb on that instead
+                else:
+                    in_path = None
+            if in_path:
+                gap, thing = in_path                # from the middle of the rover
+                if gap < CLEAR + .15:
                     if self.pilot.moving:
                         await self.pilot.halt("you chose to stop")
-                    self._record(d, f"not driven: {thing} is in the way there, you are too wide to pass. Pick a spot much farther from {thing}, or turn")
+                    self._record(d, f"not driven: {thing} is in the way there, you are too wide to pass. " + self._room(d, pose))
                     return
-                if gap - .3 < min(dist, brain.MAX_LEG):
-                    # Use the open floor there is, and stop before the thing.
-                    dist, d["short"] = gap - .3, thing
             # A thing pointed at above the floor line is far or tall: head for it, then look again.
             far = min(dist, brain.MAX_LEG if a == "go" or dist < 4 else 1.5)
             # Camera sits ahead of the wheels, so the spot is that much farther from the centre.
-            angle, front = angle_of(pose, bearing), .14
+            angle, front = angle_of(pose, bearing), CAMERA_AHEAD
             x = pose[0] + front * math.cos(pose[2]) + far * math.cos(angle)
             y = pose[1] + front * math.sin(pose[2]) + far * math.sin(angle)
             if dist > .3:
                 # Stop with the robot's nose, not its centre, at the spot.
-                short = .25 if a == "approach" else .17
+                short = {"approach": .25, "push": -PUSH}.get(a, .17)
                 x, y = x - short * math.cos(angle), y - short * math.sin(angle)
-            if self.place.in_the_way(self.odo.pose, (x, y)):
+            if in_path:
+                # Use the open floor there is, and stop before the thing.
+                (sx, sy, _), room = self.odo.pose, in_path[0] - CLEAR
+                if room < math.dist((sx, sy), (x, y)):
+                    way = math.atan2(y - sy, x - sx)
+                    x, y, d["short"] = sx + room * math.cos(way), sy + room * math.sin(way), in_path[1]
+            if self.pilot.moving and self._passed((x, y)):
+                # Chosen from a picture taken on the way: by now it is there.
+                await self.pilot.halt("you got there")
+                self._record(d, "already there")
+                return
+            if a != "push" and self.place.in_the_way(self.odo.pose, (x, y)):
                 if self.pilot.moving:
                     await self.pilot.halt("you chose to stop")
                 self._record(d, "not driven: that line goes straight back into what you just hit. Turn well away or pick a spot far to the side")
                 return
-            await self._move(d, Move("go", target=(x, y), label=d["to"]))
+            self.contacts.pushing = a == "push"
+            try:
+                await self._move(d, Move("go", target=(x, y), label=d["to"], push=PUSH if a == "push" else 0))
+            finally:
+                self.contacts.pushing = False
         elif a in ("turn_left", "turn_right"):
             deg = d["degrees"] * (1 if a == "turn_left" else -1)
             await self._move(d, Move("turn", heading=pose[2] + math.radians(deg)))
@@ -679,6 +810,48 @@ class Agent:
             if self.pilot.moving and a != "headlight":
                 await self.pilot.halt("you chose to stop")
             await self._other(d)
+
+    def _note_things(self, d, pose):
+        """Put the things it boxed on the floor plan, from where the picture was taken."""
+        aspect = self._aspect()
+        eye = pose[0] + CAMERA_AHEAD * math.cos(pose[2]), pose[1] + CAMERA_AHEAD * math.sin(pose[2])
+        fresh = []
+        for name, box in d["boxes"]:
+            points = [(eye[0] + r * math.cos(angle_of(pose, b)), eye[1] + r * math.sin(angle_of(pose, b)))
+                      for b, r in footprint(self.lens, [v / 1000 for v in box], aspect)]
+            if points:
+                fresh.append((name or "something", points, time.monotonic()))
+        self.place.see_things(fresh)
+
+    def _first_hit(self, pose, bearing, dist, touch=0):
+        """What the rover would hit on the way to a spot seen from pose: (metres, name) or None."""
+        far, eye = min(dist, 6), CAMERA_AHEAD
+        spot = (pose[0] + eye * math.cos(pose[2]) + far * math.cos(angle_of(pose, bearing)),
+                pose[1] + eye * math.sin(pose[2]) + far * math.sin(angle_of(pose, bearing)))
+        x, y, _ = self.odo.pose
+        return self.place.first_on_the_way((x, y), math.atan2(spot[1] - y, spot[0] - x), min(math.dist(spot, (x, y)), brain.MAX_LEG),
+                                           spot if touch else None, around=touch)
+
+    def _room(self, d, pose):
+        """Which x at the same height in the picture leave room for the whole rover, in words."""
+        spans, aspect = [], self._aspect()
+        for x in range(100, 901, 25):
+            bearing, dist = self.lens.floor_point(x / 1000, d["y"] / 1000, aspect)
+            hit = self._first_hit(pose, bearing, dist)
+            if not hit or hit[0] > 1:
+                if spans and spans[-1][1] == x - 25:
+                    spans[-1][1] = x
+                else:
+                    spans.append([x, x])
+        spans = [s for s in spans if s[1] - s[0] >= 50]
+        if not spans:
+            return "Nothing ahead has room for you: turn"
+        return "Past the things you listed there is room for you at x " + " or ".join(f"{a} to {b}" for a, b in spans[:3]) + ", or turn"
+
+    def _passed(self, spot):
+        """Is a nearby spot no longer in front of the rover?"""
+        bearing, dist = self.place.relative(self.odo.pose, *spot)
+        return dist < .6 and abs(bearing) > 75
 
     async def _look_around(self, d, epoch):
         """One full spin, photographing each direction."""
@@ -705,7 +878,7 @@ class Agent:
 
     async def _other(self, d):
         a, m = d["act"], self.mrr
-        result = "done"
+        result, finished, picture = "done", "", None
         self.phase = a.replace("_", " ").capitalize()
         try:
             if a == "wait":
@@ -739,6 +912,26 @@ class Agent:
                         break
                 await self._cancel_docking()
                 result = "parked on the dock" if m.docked() else "could not find the dock"
+            elif a == "look_up":
+                self.last_up = time.monotonic()
+                await self._tilt(up=True)
+                picture = self.mrr.frame
+                await self._tilt()
+                self.ai_frame = picture
+                saw = json.loads(await self.llm.see(brain.LOOK_UP, brain.LOOK_UP_ASK, [("", await asyncio.to_thread(resize, picture, 960))],
+                                                    brain.LOOK_UP_SCHEMA, 90, .2))["saw"]
+                self.sights.append(saw)
+                result = "up there: " + saw
+                finished = re.search(r"\blook(ing)? up\b", self.cfg["mission_goal"], re.I) and saw
+            elif a == "laser":
+                self.last_laser, self.laser_on = time.monotonic(), True
+                try:
+                    await m.command("laser", {"laser": {"action": "on"}})
+                    await asyncio.sleep(4)
+                finally:
+                    await self._laser_off()
+                result = "shone the laser for 4 seconds"
+                finished = "laser" in self.cfg["mission_goal"].lower() and "Laser done."
             elif a == "headlight":
                 await m.command("headlight", {"headlight": {"action": "on" if d["on"] else "off"}})
             elif a == "done":
@@ -748,13 +941,16 @@ class Agent:
                     self.place.landmarks.pop(brain.GOAL, None)
                 else:
                     self._record(d, "mission finished")
-                    finished = self.cfg["mission_goal"]
+                    goal = self.cfg["mission_goal"]
                     self.new_mission("")
-                    await self._say("Done: " + finished, True, self.mrr.frame)
+                    await self._say("Done: " + goal, True, self.mrr.frame)
                     return
         except Exception as e:
             result = "failed: " + (str(e) or type(e).__name__)[:100]
         self._record(d, result)
+        if finished:                # asked to do just this, so there is nothing to go and find
+            self.new_mission("")
+            await self._say(finished, True, picture)
 
     async def _check_done(self):
         """Empty if a fresh look agrees the mission is finished, else what it saw instead."""
@@ -762,7 +958,7 @@ class Agent:
             return ""
         await self._settle()
         picture = await asyncio.to_thread(resize, self.mrr.frame, 960)
-        d = json.loads(await self.llm.see(brain.EYES, brain.check(self.cfg["mission_goal"], list(self.hints)),
+        d = json.loads(await self.llm.see(brain.EYES, brain.check(self.cfg["mission_goal"], list(self.hints), self._robots_in_mission()),
                                           [("", picture)], brain.CHECK_SCHEMA, 80, .1))
         if not d["is_goal"]:
             return f"a second look shows {d['main_thing']}, not what the mission asks for. Keep looking"
@@ -774,19 +970,57 @@ class Agent:
             return im.width / im.height
 
     async def _learn_lens(self, before, after, turned):
+        if self.record_dir:
+            name = f"turn-{time.strftime('%H%M%S')}-{turned:+.1f}"
+            (self.record_dir / (name + "-a.jpg")).write_bytes(before)
+            (self.record_dir / (name + "-b.jpg")).write_bytes(after)
         if self.lens_locked:
             return
-        fit = await asyncio.to_thread(fit_lens, before, after, turned)
-        if not fit:
+        scores = await asyncio.to_thread(lens_scores, before, after, turned)
+        if not scores:
             return
-        self.lens_votes.append(fit[:2])
-        agreed = agree(self.lens_votes)
-        if agreed:
+        self.lens_turns.append(scores)
+        found = settled(list(self.lens_turns))
+        if found:
             # Settled: a lens does not change, and later outliers only do harm.
             self.lens_locked = True
-            self.lens = Lens(*agreed, self.lens.height, self.lens.pitch)
-            self.store.put("lens:" + self.mrr.rover, json.dumps([*agreed, True]))
-            self.event("camera", text=f"Measured camera: {agreed[0]} degrees wide, {agreed[1]}")
+            self.lens = Lens(*found, self.lens.height, self.lens.pitch)
+            self.store.put("lens:" + self.mrr.rover, json.dumps([*found, True]))
+            self.event("camera", text=f"Measured camera: {found[0]} degrees wide, {found[1]}")
+
+    async def _learn_floor(self):
+        """Measure the camera's height and tilt from how the floor streams past on straight drives."""
+        while True:
+            await asyncio.sleep(.1)
+            with contextlib.suppress(OSError):
+                await self._learn_floor_once()
+
+    async def _learn_floor_once(self):
+        m, move, rid = self.mrr, self.pilot.move, self.mrr.rover
+        if self.floor_locked or not self.lens_locked or not move or move.kind != "go" or not m.frame:
+            self.floor_from = None
+            return
+        now = m.frame_seq, m.frame, self.odo.at(m.frame_at - .15)
+        if not self.floor_from:
+            self.floor_from = now
+            return
+        (seq, before, (x0, y0, h0)), (x1, y1, h1) = self.floor_from, now[2]
+        forward = (x1 - x0) * math.cos(h0) + (y1 - y0) * math.sin(h0)
+        if now[0] == seq or forward < .1 and abs(h1 - h0) < .05:
+            return
+        self.floor_from = now
+        if forward > .35 or abs(h1 - h0) > .05:
+            return
+        scores = await asyncio.to_thread(floor_scores, before, now[1], forward, math.degrees(h1 - h0), self.lens)
+        if not scores or rid != m.rover:
+            return
+        self.floor_drives.append(scores)
+        found = settled(list(self.floor_drives), 12, 1)
+        if found:
+            self.floor_locked = True
+            self.lens = Lens(self.lens.hfov, self.lens.model, found[0] / 100, found[1])
+            self.store.put("floor:" + rid, json.dumps(found))
+            self.event("camera", text=f"Measured camera: {found[0]} cm above the floor, tilted {found[1]} degrees")
 
     # ---- dashboard ---------------------------------------------------------
     def status(self):
@@ -804,21 +1038,17 @@ class Agent:
             "ai_text": self.ai_text, "wheels": self.pilot.wheels,
             "contacts": sorted(self.contacts.active), "stuck_sensors": sorted(self.contacts.stuck),
             "map": {"pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "trail": self.place.trail[-600:], "target": target,
+                    "things": [(n, [(round(a, 2), round(b, 2)) for a, b in pts[::4]]) for n, pts, _ in self.place.things],
                     "bumps": [(round(b[0], 2), round(b[1], 2), b[2]) for b in self.place.bumps],
                     "landmarks": {k: (round(v[0], 2), round(v[1], 2)) for k, v in self.place.landmarks.items()}},
+            "sensors": m.sensors, "robots": self._roster(), "tally": dict(self.tally),
             "travelled": round(self.odo.travelled, 1), "odometry": self.odo.source,
-            "lens": {"hfov": self.lens.hfov, "model": self.lens.model, "measured": self.lens_locked},
-            "llm": {"state": self.llm.state, "detail": self.llm.detail, "progress": self.llm.progress, "model": self.llm.model,
+            "lens": {"hfov": self.lens.hfov, "model": self.lens.model, "measured": self.lens_locked, "height_cm": round(self.lens.height * 100), "tilt": self.lens.pitch, "height_measured": self.floor_locked},
+            "llm": {"recent": [round(v, 1) for v in self.seconds], "state": self.llm.state, "detail": self.llm.detail, "progress": self.llm.progress, "model": self.llm.model,
                     **self.llm.last, "average": round(sum(self.seconds) / len(self.seconds), 2) if self.seconds else None},
             "chat": [{"name": v["name"], "text": v["text"], "mine": v["mine"]} for v in list(m.chat)[-30:]],
-            "facts": self.store.facts(40), "events": list(self.events)[-60:],
+            "facts": self.store.facts(40), "events": list(self.events)[-90:],
         }
-
-
-def agree(votes, need=4, spread=8):
-    """The lens that enough measurements land on, or None while they still disagree."""
-    best = max(([v for v in votes if v[1] == model and abs(v[0] - fov) <= spread] for fov, model in votes), key=len, default=[])
-    return sorted(best)[len(best) // 2] if len(best) >= need else None
 
 
 def angle_of(pose, bearing):

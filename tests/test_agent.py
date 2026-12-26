@@ -1,11 +1,13 @@
 import asyncio
 import io
 import json
+import re
+import time
 
 import pytest
 from PIL import Image
 
-from slopdriver.agent import Agent, agree, contact_sheet, resize
+from slopdriver.agent import Agent, contact_sheet, resize
 from slopdriver.store import Store
 
 
@@ -164,10 +166,33 @@ def test_turns_away_after_backing_off_a_bump(agent):
     assert "go" not in acts and "approach" not in acts and "turn_left" in acts
 
 
-def test_lens_settles_only_when_measurements_agree():
-    f = "fisheye"
-    assert agree([(143, f), (173, f), (146, f)]) is None
-    assert agree([(143, f), (173, f), (146, f), (149, f), (60, "pinhole"), (146, f)]) == (146, f)
+def test_anything_listed_on_the_way_counts(agent):
+    agent.mrr.frame = picture(640, 480)
+    agent._note_things({"boxes": [("ball", [0, 300, 60, 700]), ("box", [420, 300, 580, 640]), ("pipe", [450, 200, 550, 800])]}, (0, 0, 0))
+    way = agent.place.first_on_the_way
+    gap, thing = way((0, 0), 0, 2)
+    assert thing == "pipe" and gap < .45
+    assert way((0, 0), 1.5, 2) is None and way((0, 0), 3.1, 2) is None
+    assert way((0, 0), 0, 2, now=time.monotonic() + 60) is None               # forgotten after a while
+    assert way((0, 0), 0, 1, skip=(gap, 0)) is None                           # that is what it wants to reach
+
+
+def test_extras_are_only_offered_when_they_make_sense(agent):
+    agent.mrr.rover = "R"
+    agent.mrr.session = {"roster": [{"id": "R", "headlight": {"enabled": True}, "laser": {"enabled": True}, "cameraServo": {"enabled": True}}]}
+    assert {"look_up", "laser", "push"} <= set(did(agent)) and "headlight" not in did(agent)
+    agent.mrr.frame, agent.mrr.frame_seq = picture(), 1                       # black
+    assert "headlight" in did(agent) and "headlight" not in did(agent, "headlight on")
+    agent.last_laser = agent.last_up = time.monotonic()
+    assert not {"look_up", "laser"} & set(did(agent))
+    agent.store.save({"mission_goal": "Shine your laser at the wall"})
+    assert "laser" in did(agent)
+    assert "push" not in did(agent, "push: ball")
+
+
+def test_does_not_turn_back_to_a_spot_it_rolled_past(agent):
+    agent.odo.x = 1
+    assert agent._passed((.7, 0)) and not agent._passed((1.4, 0)) and not agent._passed((-3, 0))
 
 
 def ask(agent, monkeypatch, text, kind="mission", mission="Find the fish", name="Ann"):
@@ -276,3 +301,61 @@ def test_it_leaves_the_name_alone_when_switched_off(agent, monkeypatch):
     agent.store.save({"own_name": False})
     choose(agent, monkeypatch, "Blubber")
     assert agent.cfg["nickname"] == "SlopDriver"
+
+
+def test_refusal_says_where_there_is_room(agent):
+    agent.mrr.frame = picture(640, 480)
+    d = {"y": 620, "boxes": [("sofa", [0, 100, 520, 640])]}
+    agent._note_things(d, (0, 0, 0))
+    a, b = map(int, re.search(r"room for you at x (\d+) to (\d+)", agent._room(d, (0, 0, 0))).groups())
+    assert 550 <= a <= 850 and b == 900
+    agent._note_things({"boxes": [("wall", [0, 100, 1000, 700])]}, (0, 0, 0))
+    assert "turn" in agent._room(d, (0, 0, 0)) and " x " not in agent._room(d, (0, 0, 0))
+
+
+def test_it_knows_who_the_other_robots_are(agent):
+    agent.mrr.rover = "WALL-E"
+    agent.mrr.session = {"users": [{"nickname": "Ann", "roverId": "Freaky"}, {"nickname": "Bob"}],
+                         "roster": [{"id": "WALL-E", "color": "#FFF94F"}, {"id": "Freaky", "color": "#E303FC"}, {"id": "Splat", "docking": {"phase": "charging"}}]}
+    text = agent._robots()
+    assert "You are the yellow robot WALL-E." in text and "Freaky (purple, driven by Ann); Splat (on its dock)" in text
+
+
+def test_no_going_forward_where_nothing_has_room(agent):
+    did(agent, "go: floor")
+    agent.history[-1]["result"] = "not driven: sofa is in the way there, you are too wide to pass. Nothing ahead has room for you: turn"
+    assert not {"go", "approach", "push"} & set(agent.actions()) and "turn_left" in agent.actions()
+
+
+def test_push_only_with_a_clear_way_to_the_thing(agent, monkeypatch):
+    moves = []
+
+    async def move(d, m):
+        moves.append(m)
+    monkeypatch.setattr(agent, "_move", move)
+    agent.mrr.frame = picture(640, 480)
+    ball = {"act": "push", "to": "ball", "plan": "", "see": "", "x": 500, "y": 600, "bbox_2d": [450, 400, 550, 600]}
+    for boxes, allowed in (([("ball", [450, 400, 550, 600])], 1), ([("shark", [350, 500, 650, 760])], 0)):
+        moves.clear()
+        agent.place.clear()
+        agent._note_things({"boxes": boxes}, (0, 0, 0))
+        asyncio.run(agent._act(ball, (0, 0, 0), {}, 0))
+        assert len(moves) == allowed
+    assert "shark is in the way" in agent.history[-1]["result"]
+
+
+def test_using_the_laser_is_the_whole_mission(agent, monkeypatch):
+    sent = []
+
+    async def command(kind, data=None):
+        sent.append(data["laser"]["action"])
+
+    async def nothing(*_):
+        pass
+    monkeypatch.setattr(agent.mrr, "command", command)
+    monkeypatch.setattr(agent.mrr, "permitted", lambda: True)
+    monkeypatch.setattr("slopdriver.agent.asyncio.sleep", nothing)
+    monkeypatch.setattr(agent, "_say", nothing)
+    agent.new_mission("Shine your laser at the wall")
+    asyncio.run(agent._other({"act": "laser", "plan": "", "see": ""}))
+    assert sent == ["on", "off"] and agent.cfg["mission_goal"] == "" and not agent.laser_on

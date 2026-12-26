@@ -11,7 +11,7 @@ DEFAULTS = {
     "mrr_url": "", "nickname": "SlopDriver", "cookie_user_id": "", "admin_token": "", "ui_password": "",
     "auto_connect": True, "run_mode": "drive", "mission_goal": "", "rover": "",
     "model": "qwen3.5-4b", "speed": 250, "speak_aloud": False, "chat_missions": True, "photos": True, "own_name": True, "video_mode": "auto",
-    "camera_height_cm": 20, "wheel_base_mm": 235,
+    "wheel_base_mm": 235,
 }
 OLD_GOALS = ("Be an independent MRR player", "Explore the surroundings and navigate")
 
@@ -35,7 +35,7 @@ def validate(changes, current):
         raise ValueError("Nickname is required")
     if c["cookie_user_id"] and not re.fullmatch(r"cu_[a-f0-9]{32}", c["cookie_user_id"]):
         raise ValueError("Cookie identity must be cu_ followed by 32 lowercase hex characters")
-    for k, lo, hi in (("speed", 60, 500), ("camera_height_cm", 3, 60), ("wheel_base_mm", 100, 600)):
+    for k, lo, hi in (("speed", 60, 500), ("wheel_base_mm", 100, 600)):
         if type(c[k]) is not int or not lo <= c[k] <= hi:
             raise ValueError(f"{k} must be a whole number from {lo} to {hi}")
     for k in ("auto_connect", "speak_aloud", "chat_missions", "photos", "own_name"):

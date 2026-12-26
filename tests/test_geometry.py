@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from slopdriver.geometry import Lens, blocked_after, fit_lens
+from slopdriver.geometry import Lens, best_fit, footprint, floor_scores, lens_scores, settled
 
 
 def test_straight_ahead_and_sides():
@@ -47,7 +47,7 @@ def test_lens_is_measured_from_a_turn(hfov, model, turn):
     rng = np.random.default_rng(3)
     coarse = Image.fromarray(rng.integers(0, 255, (45, 90), np.uint8)).resize((720, 360), Image.BICUBIC)
     pano, lens = np.asarray(coarse), Lens(hfov, model)
-    got = fit_lens(panorama_view(lens, 0, pano), panorama_view(lens, turn, pano), turn)
+    got = best_fit([lens_scores(panorama_view(lens, 0, pano), panorama_view(lens, turn, pano), turn)])
     assert got is not None
     # What matters is that pointed-at pixels map to the right bearing.
     for x in (.3, .7):
@@ -58,14 +58,49 @@ def test_lens_is_measured_from_a_turn(hfov, model, turn):
 def test_blank_wall_measures_nothing():
     b = io.BytesIO()
     Image.new("L", (320, 240), 128).save(b, "JPEG")
-    assert fit_lens(b.getvalue(), b.getvalue(), 20) is None
-    assert fit_lens(b.getvalue(), b.getvalue(), 90) is None
+    assert lens_scores(b.getvalue(), b.getvalue(), 20) is None
+    assert lens_scores(b.getvalue(), b.getvalue(), 90) is None
 
 
-def test_how_far_until_something_is_in_the_way():
-    lens, aspect = Lens(110, "pinhole", .2), 4 / 3
-    path = (.5, .6)
-    assert blocked_after(lens, (.4, .3, .6, .7), path, aspect) < 1                # straight in front
-    assert blocked_after(lens, (.0, .3, .1, .7), path, aspect) == math.inf        # far off to the side
-    assert blocked_after(lens, (.4, .3, .6, .54), path, aspect) == math.inf       # well behind the spot
-    assert blocked_after(lens, (.4, .1, .6, .4), path, aspect) == math.inf            # not on the floor
+def test_where_a_box_stands():
+    lens = Lens(110, "pinhole", .1)
+    points = footprint(lens, (.4, .3, .6, .7), 4 / 3)
+    assert points[0][0] > 0 > points[-1][0] and .2 < points[8][1] < .3
+    assert footprint(lens, (.4, .1, .6, .4), 4 / 3) == []            # not on the floor
+
+
+def test_lens_settles_only_when_no_single_turn_decides_it():
+    a, b, c = (146, "fisheye"), (173, "fisheye"), (60, "pinhole")
+    good, bad = {a: .9, b: .1, c: .1}, {a: .1, b: .95, c: .1}
+    assert settled([good] * 3) is None
+    assert settled([good] * 4 + [bad]) == a
+    assert settled([good, good, bad, bad]) is None
+
+
+def floor_view(lens, x, heading, rug, w=320, h=240):
+    """What a camera sees of a patterned floor from x metres further on."""
+    ys, xs = np.mgrid[0:h, 0:w]
+    right, up, fwd = lens.rays((xs + .5) / w, (ys + .5) / h, w / h)
+    k = lens.height / np.maximum(-up, 1e-3)
+    a = math.radians(heading)
+    f, r = fwd * k * math.cos(a) + right * k * math.sin(a) + x, right * k * math.cos(a) - fwd * k * math.sin(a)
+    out = np.where(up < -.03, rug[(f * 200).astype(int) % 500, (r * 200).astype(int) % 500], 90).astype(np.uint8)
+    b = io.BytesIO()
+    Image.fromarray(out).save(b, "JPEG", quality=92)
+    return b.getvalue()
+
+
+@pytest.mark.parametrize("lens", [Lens(95, "fisheye", .10, 0), Lens(120, "fisheye", .2, -4), Lens(80, "pinhole", .07, 2)])
+def test_camera_height_and_tilt_are_measured_from_a_drive(lens):
+    rug = np.asarray(Image.fromarray(np.random.default_rng(1).integers(0, 255, (100, 100), np.uint8)).resize((500, 500), Image.BICUBIC))
+    flat = Lens(lens.hfov, lens.model)
+    drives = [floor_scores(floor_view(lens, 0, 0, rug), floor_view(lens, d, t, rug), d, t, flat) for d, t in ((.12, 0), (.2, 1.5), (.15, -2))]
+    cm, tilt = best_fit(drives)
+    assert abs(cm - lens.height * 100) <= 1 and abs(tilt - lens.pitch) <= 2
+
+
+def test_pixels_undo_rays():
+    for lens in (Lens(95, "fisheye", .1, 5), Lens(100, "pinhole", .1, -5)):
+        x, y = np.array([.2, .5, .8]), np.array([.7, .6, .9])
+        bx, by = lens.pixels(*lens.rays(x, y, 4 / 3), 4 / 3)
+        assert np.allclose(bx, x) and np.allclose(by, y)

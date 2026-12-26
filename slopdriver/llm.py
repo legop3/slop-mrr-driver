@@ -10,6 +10,8 @@ import time
 
 import aiohttp
 
+from .grammar import to_grammar
+
 log = logging.getLogger("llm")
 HF = "https://huggingface.co/unsloth/{repo}/resolve/main/{file}"
 MODELS = {
@@ -150,7 +152,7 @@ class LLM:
         body = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature, "cache_prompt": True,
                 "chat_template_kwargs": {"enable_thinking": False}}
         if schema:
-            body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}
+            body["grammar"] = to_grammar(schema)
         began = time.monotonic()
         async with self.http.post(self.url + "/v1/chat/completions", json=body,
                                   timeout=aiohttp.ClientTimeout(total=timeout)) as r:
