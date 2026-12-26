@@ -697,7 +697,7 @@ class Agent:
         rolling, began, seen = self.pilot.move, time.monotonic(), None
         self.phase = "Driving and thinking" if rolling else "Thinking"
         if self.cfg["mission_goal"] and not scan and not self.mrr.docked():
-            self.ai_frame = jpeg
+            self.ai_frame = pictures[0][1]
             seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(self.cfg["mission_goal"], self._robots_in_mission()), pictures, brain.EYES_SCHEMA, 130, .1))
             if epoch != self.epoch:
                 return
@@ -705,7 +705,7 @@ class Agent:
         replying = self._addressed()
         talk = replying or time.monotonic() - self.last_said > self._chattiness()
         text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
-        self.ai_frame, self.ai_text = jpeg, text
+        self.ai_frame, self.ai_text = jpeg if scan else pictures[0][1], text
         shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"], self._places())
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
