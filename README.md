@@ -32,13 +32,25 @@ The model gets the current camera picture and a short plain-text description of 
 | `push` | Boxes a light, loose thing in front of it; the rover shoves it half a metre |
 | `look_up` | Tilts the camera up, describes what is there, and levels it again |
 | `laser` | Points its laser straight ahead for 4 seconds |
+| `note` | Writes a lasting fact in its notebook, which it keeps across restarts |
+| `mark`, `return_to` | Names the spot it is on; turns toward a place it knows |
+| `new_goal` | Chooses another overall goal |
+| `honk`, `tune`, `dance` | Horn, a melody it makes up, a wiggle on the spot |
 | `wait`, `dock`, `undock`, `headlight`, `done` | |
+
+`tune` needs the MRR permission "Use MIDI beeper", which is off for normal users. Most extras rest for a few minutes after use.
 
 Small vision models are poor at inventing wheel speeds but good at pointing at what they see, so pointing is the steering wheel. While the rover is still rolling, the next decision is already being made, so on open floor it keeps moving.
 
 On a mission every step is two questions to the same model. First, with only the picture: what looks most like the goal, what else could that be, is it really the goal, and where. Then, with that answer and the history: what to do. Asked in one go, it tends to see whatever it was hoping to find, and making it voice a doubt first more than doubled how often the yes or no was right on a small set of real pictures.
 
 There is no separate object detector. The boxes and points are text the language model writes after looking at the picture.
+
+### Its own goals
+
+Without a mission it chooses an overall goal for itself, like photographing every high shelf, and keeps it across restarts. From its notebook, the chat and what it saw lately it thinks of four, checks them for things it could not really do, and picks one. From then on the goal is one line in what it reads before each decision; how to go about it is up to the model. After ten minutes it may choose another. Missions come first.
+
+People can suggest one ("slop, make it your goal to meet every robot"), and the dashboard has a button to make it pick another. Turn this off in Settings.
 
 ### What is the model and what is code
 
@@ -80,7 +92,7 @@ Bumper or cliff sensors that are permanently on are detected and ignored once th
 - **Driving speed** is 250 mm/s by default, always below the rover's own limit.
 - **Distance between wheels** is 235 mm for a Roomba. If turns come out too short or too long, adjust this.
 - **Speak chat messages** also reads its messages aloud through the rover. Off by default.
-- The dashboard only listens on this computer. Set a password (user name `driver`) before exposing it any further, and put TLS in front.
+- The dashboard only listens on this computer. To open it from other devices on your network, set a dashboard password in Settings (the user name is `driver`), put `DASHBOARD_BIND=0.0.0.0` in a file named `.env` next to `compose.yaml`, and run `docker compose up -d`. Don't forward that port to the internet: there is no encryption. Use a VPN like Tailscale or WireGuard, or a reverse proxy with TLS.
 
 Environment variables: `LLM_URL` uses an already running llama-server instead of starting one. `RECORD_DIR` saves every picture, prompt and answer, which is the best way to see why it did something.
 

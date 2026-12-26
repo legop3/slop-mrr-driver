@@ -80,6 +80,10 @@ class MRR:
                     and (self.info.get("permissions") or {}).get("canControl") is True
                     and s.get("role") != "spectator" and s.get("operatingMode") == "rover")
 
+    def may(self, what):
+        """Does the server let this user do it? Old servers don't say; then trying is the only way to know."""
+        return ((self.session or {}).get("permissions") or {}).get(what) is True
+
     def docked(self):
         return self.state.get("docked") is True or self.dock.get("phase") in ("docked", "charging")
 

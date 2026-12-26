@@ -9,7 +9,9 @@ services:
     mem_limit: 3g
     memswap_limit: 3g
     ports:
-      - "127.0.0.1:8088:8080"
+      # Only this computer by default. DASHBOARD_BIND=0.0.0.0 in a file named
+      # .env opens it to your network; set a dashboard password first.
+      - "${DASHBOARD_BIND:-127.0.0.1}:8088:8080"
     volumes:
       - data:/data
     stop_grace_period: 25s

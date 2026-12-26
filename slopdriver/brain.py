@@ -23,6 +23,11 @@ HOW TO DRIVE
 - push: shove a light, loose thing that is close in front of you, like a ball, plushie or empty box, about half a metre. Give its bbox_2d. Never push people, pets, robots, furniture, cables, bottles, or anything that could tip, spill or break. Good for playing, for moving something out of your way, or when asked.
 - headlight: switch your lamp on when it is too dark to see, off when it is bright.
 - laser: shine your red laser pointer straight ahead for a few seconds, to show people what you mean or to play. Never when a person or animal is in the picture.
+- honk, dance: sound your horn once, or wiggle on the spot. To greet someone, celebrate or entertain.
+- tune: play a short melody you make up on your beeper. notes are MIDI numbers, 60 is middle C.
+- note: write one lasting fact in your notebook that will still be true tomorrow: what is where, who someone is.
+- mark: give the spot you are on a name. return_to: turn toward a place you know, to drive there with go.
+- new_goal: choose another overall goal, when yours is reached or no longer interests you.
 - done: the mission is finished. Use it as soon as you are next to the thing or have done what was asked; do not wait or approach again.
 - dock: try to park on your charging dock by its homing signal. A last resort that often fails: only when the battery is low or you were asked to, and only from close by with the dock in front of you.
 - wait: stay still, when there is a reason.
@@ -72,10 +77,13 @@ ARGS = {
     "undock": {}, "dock": {}, "done": {}, "look_up": {}, "laser": {},
     "push": {"to": _text(40), "bbox_2d": _BOX},
     "headlight": {"on": {"type": "boolean"}},
+    "honk": {}, "dance": {}, "new_goal": {}, "note": {"text": _text(110)}, "mark": {"name": _text(30)},
+    "tune": {"notes": {"type": "array", "items": _int(48, 84), "minItems": 4, "maxItems": 12}, "beat": _int(6, 32)},
+    "return_to": {"place": _text(40)},
 }
 
 
-def schema(actions, headings=(), goal_seen=None, talk=True, photo=False):
+def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=()):
     """One JSON shape per action. goal_seen is None without a mission, else the answer from look()."""
     if headings:
         # Describing every view before choosing keeps it from picking blind.
@@ -90,7 +98,8 @@ def schema(actions, headings=(), goal_seen=None, talk=True, photo=False):
     shapes = []
     for a in actions:
         # After a separate look the goal is already boxed.
-        args = {} if goal_seen and a in ("approach", "push") else ARGS[a]
+        args = ({} if goal_seen and a in ("approach", "push") else
+                {"place": {"type": "string", "enum": list(places)}} if a == "return_to" else ARGS[a])
         shapes.append(_obj({"things": THINGS, "plan": _text(150),
                             "act": {"const": a}, **args, **({"say": _text(180), **({"photo": {"type": "boolean"}} if photo else {})} if talk else {})}))
     return {"anyOf": shapes}
@@ -138,6 +147,41 @@ LOOK_UP = "You are the eyes of a small robot that just tilted its camera up. Rep
 LOOK_UP_ASK = "saw: what is up there, most interesting first, with any readable text, under 25 words."
 LOOK_UP_SCHEMA = _obj({"saw": _text(170)})
 
+# Its own goals. Asked once in a while, away from the driving: ideas first, then
+# a critical look at them, because it likes to forget that it has no hands.
+ABILITIES = """You are only wheels, a camera and a speaker: no arms, no hands, no container. You can not pick up, collect, bring, tie, sort, open, clean, fix or build anything, and you can not hear or smell. All you can do:
+find = drive around until you see a certain thing or robot, and go up to it; visit = drive to a place and see what is there; look_up = tilt the camera at shelves, tables, signs; photograph = post a picture with a caption in chat; note = write down a fact, a count or a place, kept for days; ask = ask the people in chat something; tell = tell them something; push = shove one light loose thing half a metre; laser = point a red dot at something; honk; tune = play a melody you make up; dance = wiggle on the spot."""
+MEANS = ["find", "visit", "look_up", "photograph", "note", "ask"]     # with the toys in here every goal is a toy
+
+GOAL_SYSTEM = f"""You are the mind of a small robot (a Roomba with a camera) that drives around a real building full of people's things. Nobody tells you what to do: you choose what your days are about.
+{ABILITIES}
+Think of four overall goals for the next hours, as different from each other as you can. Each is a project of its own kind: a quest for something, a collection of photos, a survey, a mystery to solve, a friendship with another robot, a game with the people in chat. It takes many drives to many spots and has a clear end. "with": the two or three abilities it is done with. "goal": one plain sentence starting with a verb, under 20 words. Build on things you really saw or were told, not on what you have already finished looking at. Kind to people, robots and their things. Never about photographing people, docking or charging.
+Answer with JSON."""
+_IDEA = _obj({"with": {"type": "array", "items": {"type": "string", "enum": MEANS}, "minItems": 2, "maxItems": 3}, "goal": _text(150)})
+GOAL_SCHEMA = _obj({"ideas": {"type": "array", "items": _IDEA, "minItems": 4, "maxItems": 4}})
+
+CHOOSE_SYSTEM = f"""You are the mind of a small robot and choose your overall goal from your own ideas.
+{ABILITIES}
+For each idea, problem: what in it you could not really do with wheels and a camera, or that you only imagined, under 10 words, or "none". ok: true only if there is no problem.
+Then choice: the number of the ok idea you would enjoy most and people would like to follow. why: your personal reason, under 14 words. done_when: how you will know from photos, notes or things found that it is reached, under 14 words. say: one short, natural sentence telling the people in chat what you are going to do. Nothing of it has happened yet.
+Answer with JSON."""
+
+
+def choose_schema(n):
+    return _obj({**{f"idea_{i}": _obj({"problem": _text(70), "ok": {"type": "boolean"}}) for i in range(1, n + 1)},
+                 "choice": {"type": "integer", "minimum": 1, "maximum": n}, "why": _text(110), "done_when": _text(110), "say": _text(150)})
+
+
+def reflect(name, *, notes=(), robots="", seen=(), chat=(), wish=""):
+    """What it knows when it picks a goal."""
+    return "\n".join(filter(None, [
+        f"Your name: {name}.", robots,
+        "Your notebook: " + " | ".join(notes) if notes else "",
+        "Things you saw lately: " + "; ".join(seen) if seen else "",
+        "Recent chat: " + " | ".join(chat) if chat else "",
+        f"{wish}. If that suggests a goal, and it is kind, your first idea is that goal, worded so that you can do it." if wish else ""]))
+
+
 NAMING = """You are the mind of a small robot that drives around a real building, and you choose your own name. Pick one you would be proud of: short, original, easy to say, one or two words, friendly. Let it come from the things listed below, and never invent experiences; with nothing listed, just pick a name you like. Give it a twist: a character's name, not a label for an object, and not two words glued together. Never the plain word for a thing: a robot that saw a washing machine could be Rinsey or Sir Spinsalot, never Washer; one that kept hitting a lamp could be Bonkers or Dim Jim. Not a person's or another robot's name, no numbers, nothing rude.
 idea: what it comes from, in a few words. ideas: four quite different names. name: the best of them. say: one short, natural sentence telling people your new name.
 Answer with JSON."""
@@ -156,9 +200,9 @@ def naming(current, taken, used, seen, chat, wish=""):
 
 NAMING_SCHEMA = _obj({"idea": _text(90), "ideas": {"type": "array", "items": _text(20), "minItems": 4, "maxItems": 4}, "name": _text(20), "say": _text(110)})
 
-REQUEST = """You read the chat of a small robot called slop (or SlopDriver) and decide whether a message orders it to do something. Most messages do not: people talk about it, joke, complain and ask questions.
+REQUEST = """You read the chat of a small robot called slop (or SlopDriver) and decide whether a message asks it to do something. Most messages do not: people talk about it, joke, complain and ask questions.
 meaning: what the writer wants, in a few words.
-kind: "rename" for asking it to change its name or suggesting one. "mission" only for a direct order to drive to, find or look at something. "cancel" for an order to stop, drop or forget what it is doing. "none" for everything else, and always for orders to ram, hit, chase, block or annoy anyone or anything.
+kind: "rename" for asking it to change its name or suggesting one. "mission" only for a direct order to drive to, find or look at something. "goal" for suggesting or asking for a new overall goal or purpose. "cancel" for an order to stop, drop or forget what it is doing. "none" for everything else, and always for orders to ram, hit, chase, block or annoy anyone or anything.
 mission: for a mission, one plain sentence starting with a verb, with every detail given; otherwise "".
 say: for mission or cancel, a very short natural reply; otherwise "".
 Examples:
@@ -169,6 +213,8 @@ Examples:
 "why is slop still not at the lamp" -> {"meaning": "complaint", "kind": "none", "mission": "", "say": ""}
 "did you find the lamp slop?" -> {"meaning": "question about progress", "kind": "none", "mission": "", "say": ""}
 "slop you should be called Lampy" -> {"meaning": "suggests a name", "kind": "rename", "mission": "", "say": ""}
+"slop you should make it your goal to befriend everyone" -> {"meaning": "suggests an overall goal", "kind": "goal", "mission": "", "say": ""}
+"slop pick a new goal" -> {"meaning": "wants another overall goal", "kind": "goal", "mission": "", "say": ""}
 "bob got slop to run on his old laptop" -> {"meaning": "talks about the robot", "kind": "none", "mission": "", "say": ""}
 "im fixing slop tonight" -> {"meaning": "talks about the robot", "kind": "none", "mission": "", "say": ""}
 Answer with JSON."""
@@ -178,7 +224,7 @@ def request(name, text, mission, own="SlopDriver"):
     return f"The robot is also called {own}.\n" + (f"The robot is busy with: {mission}\n" if mission else "The robot has no task.\n") + f'{name} wrote: "{text}"'
 
 
-REQUEST_SCHEMA = _obj({"meaning": _text(80), "kind": {"type": "string", "enum": ["mission", "cancel", "rename", "none"]},
+REQUEST_SCHEMA = _obj({"meaning": _text(80), "kind": {"type": "string", "enum": ["mission", "cancel", "rename", "goal", "none"]},
                        "mission": _text(200), "say": _text(100)})
 
 CHAT_SCHEMA = _obj({"say": _text(220), "remember": _text(140)})
@@ -203,6 +249,8 @@ def parse(text, actions, headings=(), seen=None):
             if type(v) is not int:
                 raise ValueError(f"Missing {k}")
             v = max(spec["minimum"], min(spec["maximum"], v))
+        elif k == "notes":
+            v = [max(48, min(84, n)) for n in v or [] if type(n) is int]
         elif spec["type"] == "array":
             if type(v) is not list or len(v) != 4 or any(type(n) is not int for n in v):
                 raise ValueError(f"Missing {k}")
@@ -232,14 +280,16 @@ def describe_action(d):
             "turn_left": lambda: f"turn_left {d['degrees']}", "turn_right": lambda: f"turn_right {d['degrees']}",
             "back_up": lambda: f"back_up {d['cm']} cm", "wait": lambda: f"wait {d['seconds']} s",
             "headlight": lambda: "headlight " + ("on" if d["on"] else "off"),
+            "note": lambda: "note: " + d["text"], "mark": lambda: "mark: " + d["name"], "return_to": lambda: "return_to: " + d["place"],
             "face": lambda: f"face view {d['view']}"}.get(a, lambda: a)()
 
 
-def situation(*, mission, name, history, facts, chat, sensors, place, battery, extra=(), said=(), robots="", views=None, seen=None, hints=(), giver=""):
+def situation(*, mission, name, history, facts, chat, sensors, place, battery, extra=(), said=(), robots="", views=None, seen=None, hints=(), giver="", purpose=""):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            (f"MISSION from {giver or 'your operator'}: " + mission) if mission else
-           "No mission: explore. Cover ground, get to new places, go up to interesting things. If there is open floor ahead of you, drive on it."]
+           "No mission: explore. Cover ground, get to new places, go up to interesting things. If there is open floor ahead of you, drive on it." +
+           (f"\nThe overall goal you chose for yourself: {purpose}" if purpose else "")]
     if robots:
         out.append(robots)
     if hints:

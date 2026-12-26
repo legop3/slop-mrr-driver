@@ -32,7 +32,8 @@ def _rule(s):
         return '"{" ' + ' ", " '.join(parts) + ' "}"'
     if kind == "array":
         item, lo, hi = _rule(s["items"]), s.get("minItems", 0), s["maxItems"]
-        some = f'({item}) ("," ({item})){{{max(lo - 1, 0)},{hi - 1}}}'
+        gap = '", "' if s["items"].get("type") == "string" else '","'      # without the space it loses the thread between texts
+        some = f'({item}) ({gap} ({item})){{{max(lo - 1, 0)},{hi - 1}}}'
         return f'"[" {some} "]"' if lo else f'"[" ({some})? "]"'
     if kind == "string":
         return rf'"\"" char{{0,{s["maxLength"]}}} "\""'

@@ -73,3 +73,14 @@ def test_grammar_allows_no_wasted_space():
     g = to_grammar(brain.schema(["go", "back_up"], talk=False))
     assert '"\\"act\\": " "\\"go\\""' in g and "\\n" not in g.split("char ::=")[0]
     assert g.startswith("root ::= ") and '({"' not in g
+
+
+def test_tool_answers():
+    s = brain.schema(["return_to", "tune"], places=["workbench"])
+    assert "workbench" in to_grammar(s)
+    d = brain.parse('{"plan": "", "act": "tune", "notes": [60, 200, 64, 67], "beat": 16}', ["tune"])
+    assert d["notes"] == [60, 84, 64, 67] and d["beat"] == 16
+
+
+def test_lists_of_texts_keep_their_space():
+    assert '", " (' in to_grammar(brain.NAMING_SCHEMA) and '"," (int)' in to_grammar(brain.THINGS)

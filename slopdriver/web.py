@@ -68,6 +68,8 @@ async def action(request):
             a.store.save({"run_mode": op, "auto_connect": True})
         elif op == "mission":
             a.new_mission(str(p.get("text", "")))
+        elif op == "new_goal":
+            a.end_goal()
         elif op == "settings":
             changed = a.store.save(p.get("settings") or {})
             if "nickname" in changed and "own_name" not in changed:

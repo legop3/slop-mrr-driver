@@ -359,3 +359,96 @@ def test_using_the_laser_is_the_whole_mission(agent, monkeypatch):
     agent.new_mission("Shine your laser at the wall")
     asyncio.run(agent._other({"act": "laser", "plan": "", "see": ""}))
     assert sent == ["on", "off"] and agent.cfg["mission_goal"] == "" and not agent.laser_on
+
+
+FULL = {"id": "R", "laser": {"enabled": True}, "cameraServo": {"enabled": True}, "media": {"audioPlayback": {"enabled": True}}}
+MAY = {"rover.use-accessories": True, "rover.sound-horn": True, "rover.play-midi": False}
+
+
+def script(agent, monkeypatch, *replies):
+    """Answers the model gives, in order. Returns what gets said in chat."""
+    said, left = [], list(replies)
+
+    async def see(*_):
+        return json.dumps(left.pop(0))
+
+    async def say(text, *_):
+        said.append(text)
+        agent.last_said = time.monotonic()
+
+    async def settle():
+        pass
+    monkeypatch.setattr(agent.llm, "see", see)
+    monkeypatch.setattr(agent, "_say", say)
+    monkeypatch.setattr(agent, "_settle", settle)
+    agent.mrr.frame, agent.mrr.rover, agent.last_said = picture(), "R", -999
+    agent.mrr.session = {"roster": [FULL], "permissions": MAY}
+    return said
+
+
+IDEAS = {"ideas": [{"with": ["find", "note"], "goal": g} for g in ("Lift the sofa up", "Photograph every shelf", "Meet all robots", "Count the plushies")]}
+
+
+def chosen(n, *problems):
+    return {**{f"idea_{i}": {"problem": "", "ok": i not in problems} for i in range(1, 5)}, "choice": n, "why": "fun", "done_when": "all seen", "say": "Off I go"}
+
+
+def test_it_chooses_a_goal_and_keeps_it(agent, monkeypatch, tmp_path):
+    said = script(agent, monkeypatch, IDEAS, chosen(3))
+    asyncio.run(agent._maybe_choose_goal())
+    assert agent.purpose is None                                # it has seen nothing yet
+    agent.sights.extend(["sofa", "ball"] * 6)
+    asyncio.run(agent._maybe_choose_goal())
+    assert agent.purpose["goal"] == "Meet all robots" and said == ["Off I go"] and agent.cfg["mission_goal"] == ""
+    assert Agent(Store(tmp_path / "t.sqlite"), None, tmp_path).purpose["goal"] == "Meet all robots"
+    asyncio.run(agent._maybe_choose_goal())                     # has one, so nothing is asked
+    assert "new_goal" not in did(agent)
+    agent.purpose["since"] -= 700
+    assert "new_goal" in did(agent)
+    asyncio.run(agent._other({"act": "new_goal", "plan": "", "see": ""}))
+    assert agent.purpose is None and "Meet all robots" in agent.store.get("past_goals")
+
+
+def test_no_goal_is_chosen_during_a_mission(agent, monkeypatch):
+    script(agent, monkeypatch)
+    agent.new_mission("Go to the door")
+    asyncio.run(agent._maybe_choose_goal())
+    assert agent.purpose is None
+
+
+def test_chat_can_suggest_a_goal(agent, monkeypatch):
+    script(agent, monkeypatch, {"kind": "goal", "mission": "", "say": ""}, IDEAS, chosen(4))
+    agent.mrr.chat_seq += 1
+    agent.mrr.chat.append({"seq": agent.mrr.chat_seq, "name": "Ann", "text": "slop count the plushies from now on", "mine": False})
+    asyncio.run(agent._take_requests())
+    assert agent.purpose["goal"] == "Count the plushies" and agent.cfg["mission_goal"] == ""
+
+
+def test_tools_depend_on_rover_and_permission(agent, monkeypatch):
+    script(agent, monkeypatch)
+    acts = did(agent)
+    assert {"honk", "dance", "note", "mark"} <= set(acts) and "tune" not in acts and "return_to" not in acts
+    agent.place.landmark("workbench", 3, 0)
+    assert "return_to" in did(agent)
+    agent.used["dance"] = time.monotonic()
+    assert "dance" not in did(agent)
+    agent.store.save({"sounds": False})
+    assert "honk" not in did(agent)
+
+
+def test_notes_and_places(agent, monkeypatch):
+    script(agent, monkeypatch)
+    for d in ({"act": "note", "text": "The workbench is beside the green carpet"}, {"act": "mark", "name": "Carpet corner"}):
+        asyncio.run(agent._other({"plan": "", "see": "", **d}))
+    assert agent.store.facts() == ["The workbench is beside the green carpet"] and "carpet corner" in agent.place.landmarks
+
+
+def test_only_new_words_from_people_count_as_a_request(agent):
+    agent.mrr.rover = "R"
+    agent.mrr.session = {"roster": [{"id": "R", "cameraServo": {"enabled": True}}]}
+    agent.last_up = time.monotonic()
+    agent.mrr.chat.append({"seq": 0, "name": "Reeler", "text": "Drive up", "mine": False, "bot": True})
+    assert "look_up" not in did(agent)
+    agent.mrr.chat_seq = 1
+    agent.mrr.chat.append({"seq": 1, "name": "Ann", "text": "look up please", "mine": False})
+    assert "look_up" in did(agent)

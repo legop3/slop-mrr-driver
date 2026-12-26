@@ -52,6 +52,8 @@ class Agent:
         self.last_photo = -99
         self.sights = deque(maxlen=60)        # what it reported seeing, for finding a name
         self.request_read, self.mission_since = 0, time.monotonic()
+        self.purpose = json.loads(store.get("purpose") or "null")       # the overall goal it chose
+        self.goal_after, self.used = 0, {}
         self.name_from = 15
         self.lens_locked, self.lens_tries = False, 0
         self.floor_drives, self.floor_locked, self.floor_from = deque(maxlen=40), False, None
@@ -139,12 +141,17 @@ class Agent:
         fresh = [m for m in self.mrr.chat if m["seq"] > self.request_read and not m["mine"] and not m.get("bot")]
         self.request_read = self.mrr.chat_seq
         fresh = [m for m in fresh if called.search(m["text"]) and "http" not in m["text"]]
-        if not fresh or not (self.cfg["chat_missions"] or self.cfg["own_name"]):
+        if not fresh or not (self.cfg["chat_missions"] or self.cfg["own_name"] or self.cfg["own_goals"]):
             return
         m = fresh[-1]
         d = json.loads(await self.llm.see(brain.REQUEST, brain.request(m["name"], m["text"], mission, self.cfg["nickname"]), [], brain.REQUEST_SCHEMA, 170, .1))
         if d["kind"] == "rename":
             await self._choose_name(f"{m['name']} said: {m['text']}")
+            return
+        if d["kind"] == "goal":
+            if self.cfg["own_goals"] and not mission and time.time() - (self.purpose or {}).get("since", 0) > 120:
+                self.end_goal()
+                await self._maybe_choose_goal(f"{m['name']} said: {m['text'][:200]}")
             return
         if not self.cfg["chat_missions"] or mission and not self.giver:
             return
@@ -157,6 +164,34 @@ class Agent:
         self.event("mission", text=self.cfg["mission_goal"] or "cancelled", by=m["name"])
         self.chat_read = self.mrr.chat_seq
         await self._say(d["say"] or "ok", True)
+
+    # ---- its own goal ------------------------------------------------------
+    def end_goal(self):
+        if self.purpose:
+            past = json.loads(self.store.get("past_goals") or "[]")
+            self.store.put("past_goals", json.dumps((past + [self.purpose["goal"]])[-12:]))
+        self.purpose, self.goal_after = None, 0
+        self.store.put("purpose", "null")
+
+    async def _maybe_choose_goal(self, wish=""):
+        """What it wants to do with itself. How is up to the driving decisions."""
+        if (not self.cfg["own_goals"] or self.purpose or self.cfg["mission_goal"] or self.cfg["run_mode"] != "drive" or self.scan
+                or time.monotonic() < self.goal_after or len(self.sights) < 12 and not wish):
+            return                                      # before it has seen the place it only makes things up
+        self.goal_after = time.monotonic() + 60         # when nothing comes of it, drive on first
+        self.phase = "Choosing a goal"
+        chat = [f"{m['name']}: {m['text'][:90]}" for m in self.mrr.chat if not m["mine"] and not m.get("bot") and "http" not in m["text"]][-6:]
+        text = brain.reflect(self.cfg["nickname"], notes=self.store.facts(8), robots=self._robots(),
+                             seen=list(dict.fromkeys(self.sights))[-1:-40:-5], chat=chat, wish=wish)
+        ideas = json.loads(await self.llm.see(brain.GOAL_SYSTEM, text, [], brain.GOAL_SCHEMA, 330, .9))["ideas"]
+        past = json.loads(self.store.get("past_goals") or "[]")     # shown to it, these only get copied
+        ideas = [i for i in ideas if i["goal"] not in past] or ideas
+        listed = "\n".join(f"{n}. {i['goal']}" for n, i in enumerate(ideas, 1))
+        d = json.loads(await self.llm.see(brain.CHOOSE_SYSTEM, text + "\nYour ideas:\n" + listed + ("\nChoose idea 1 unless it is unkind." if wish else ""), [], brain.choose_schema(len(ideas)), 330, .3))
+        self.purpose = {"goal": ideas[max(1, min(len(ideas), d["choice"])) - 1]["goal"], "why": d["why"], "since": time.time()}
+        self.store.put("purpose", json.dumps(self.purpose))
+        self.event("goal", text=self.purpose["goal"], why=d["why"], ideas=[i["goal"] for i in ideas])
+        await self._say(d["say"], True)
 
     async def _maybe_choose_name(self):
         """A first name of its own once it has seen something of the place, then a rethink now and then."""
@@ -352,7 +387,7 @@ class Agent:
                 {"go", "turn_left"} <= set(acts) and any(math.dist(p, here) < 1.2 for p in self.looked)):
             acts.append("look_around")
         acts.append("wait")
-        asked = self.cfg["mission_goal"] + " ".join(c["text"] for c in self.mrr.chat if not c["mine"] and c["seq"] > self.mrr.chat_seq - 4)
+        asked = self.cfg["mission_goal"] + " ".join(c["text"] for c in self.mrr.chat if not c["mine"] and not c.get("bot") and c["seq"] > max(0, self.mrr.chat_seq - 4))
         if not tried and (b["low"] or b["critical"] or "dock" in asked.lower()):
             acts.append("dock")
         # Extras are offered when they make sense, so that they don't become a habit.
@@ -366,10 +401,30 @@ class Agent:
             acts.append("headlight")
         if (m.info.get("laser") or {}).get("enabled") and last[-1:] != ["laser"] and (now - self.last_laser > 300 or "laser" in asked):
             acts.append("laser")
+        for act, rest in self._tools().items():
+            if last[-1:] != [act] and now - self.used.get(act, -9999) > rest:
+                acts.append(act)
         # After a rejected "done" it has to do something first.
         if self.cfg["mission_goal"] and not (last and last[-1] == "done"):
             acts.append("done")
         return acts
+
+    def _tools(self):
+        """Extras this rover and server have, and how many seconds each rests after use."""
+        m, tools = self.mrr, {"note": 120, "mark": 300, "dance": 400}
+        if self.cfg["sounds"] and m.may("rover.sound-horn") and ((m.info.get("media") or {}).get("audioPlayback") or {}).get("enabled"):
+            tools["honk"] = 300
+        if self.cfg["sounds"] and m.may("rover.play-midi"):
+            tools["tune"] = 600
+        if self._places():
+            tools["return_to"] = 120
+        if self.purpose and not self.cfg["mission_goal"] and time.time() - self.purpose["since"] > 600:
+            tools["new_goal"] = 600
+        return tools
+
+    def _places(self):
+        """Known places worth turning back to: not here, and not so far that the wheels have lost track."""
+        return [n for n, (x, y, _) in self.place.landmarks.items() if n != brain.GOAL and 1 < self.place.relative(self.odo.pose, x, y)[1] < 9][-6:]
 
     @property
     def dark(self):
@@ -492,7 +547,7 @@ class Agent:
                                    hints=list(self.hints), sensors=out, place=self.place.describe(pose), battery="", views=views, robots=self._robots_in_mission())
         self.chat_seen = m.chat_seq
         return brain.situation(
-            mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=h, facts=self.store.facts(6),
+            mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h, facts=self.store.facts(6),
             chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
 
     # ---- the loop ----------------------------------------------------------
@@ -513,6 +568,7 @@ class Agent:
                     await self._level_camera()
                 await self._take_requests()
                 await self._maybe_choose_name()
+                await self._maybe_choose_goal()
                 await self._decide()
                 errors = 0
             except asyncio.CancelledError:
@@ -557,6 +613,8 @@ class Agent:
     async def _chat_only(self):
         upto = self.mrr.chat_seq
         lines = ["Your name: " + self.cfg["nickname"] + ".", "Status: " + self.phase + "."]
+        if self.cfg["own_goals"] and self.purpose:
+            lines.append("The overall goal you chose for yourself: " + self.purpose["goal"])
         if self.history:
             lines.append("Last thing you did: " + self.history[-1]["did"] + " -> " + self.history[-1]["result"])
         if self.store.facts():
@@ -624,7 +682,7 @@ class Agent:
         talk = replying or time.monotonic() - self.last_said > self._chattiness()
         text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
         self.ai_frame, self.ai_text = jpeg, text
-        shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"])
+        shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"], self._places())
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
         if self.record_dir:
@@ -802,6 +860,10 @@ class Agent:
             want = headings[d["view"]]
             here = self.odo.heading
             await self._move(d, Move("turn", heading=here + math.remainder(want - here, math.tau)))
+        elif a == "return_to":
+            self.used[a] = time.monotonic()
+            spot = self.place.landmarks.get(d["place"], (0, 0))
+            await self._move(d, Move("turn", heading=self.odo.heading + math.radians(self.place.relative(self.odo.pose, *spot[:2])[0])))
         elif a == "back_up":
             await self._move(d, Move("back", distance=d["cm"] / 100))
         elif a == "look_around":
@@ -934,6 +996,29 @@ class Agent:
                 finished = "laser" in self.cfg["mission_goal"].lower() and "Laser done."
             elif a == "headlight":
                 await m.command("headlight", {"headlight": {"action": "on" if d["on"] else "off"}})
+            elif a == "honk":
+                await m.command("horn", {"horn": {"action": "start", "waveform": "sine", "freqs": [440, 554, 659]}})
+                try:
+                    await asyncio.sleep(.5)
+                finally:
+                    await m.command("horn", {"horn": {"action": "stop"}})
+            elif a == "tune":
+                await m.command("song", {"song": {"slot": 0, "notes": [{"note": n, "duration": d["beat"]} for n in d["notes"][:12]]}})
+                await asyncio.sleep(len(d["notes"]) * d["beat"] / 64)
+            elif a == "dance":
+                start = self.odo.heading
+                for way in (35, -35, 35, 0):
+                    move = self.pilot.start(Move("turn", heading=start + math.radians(way)))
+                    await move.done.wait()
+                    if not move.ok:
+                        result = "dance interrupted: " + move.result
+                        break
+            elif a == "note":
+                result = "noted" if self.store.remember(d["text"]) else "you have that in your notebook already, or it says too little"
+            elif a == "mark":
+                self.place.landmark(d["name"] or "marked spot", *self.odo.pose[:2])
+            elif a == "new_goal":
+                self.end_goal()
             elif a == "done":
                 verdict = await self._check_done()
                 if verdict:
@@ -948,6 +1033,7 @@ class Agent:
         except Exception as e:
             result = "failed: " + (str(e) or type(e).__name__)[:100]
         self._record(d, result)
+        self.used[a] = time.monotonic()
         if finished:                # asked to do just this, so there is nothing to go and find
             self.new_mission("")
             await self._say(finished, True, picture)
@@ -1030,7 +1116,7 @@ class Agent:
         target = move.target if move and move.kind == "go" else None
         return {
             "phase": self.phase, "problem": self.problem, "connected": m.connected, "mode": c["run_mode"],
-            "mission": c["mission_goal"], "mission_by": self.giver, "free_roam": FREE_ROAM, "nickname": c["nickname"], "auto_connect": c["auto_connect"],
+            "mission": c["mission_goal"], "mission_by": self.giver, "purpose": self.purpose if c["own_goals"] else None, "free_roam": FREE_ROAM, "nickname": c["nickname"], "auto_connect": c["auto_connect"],
             "rover": m.info.get("name") or m.rover, "rovers": [{"id": r.get("id"), "name": r.get("name")} for r in m.roster],
             "permitted": m.permitted(), "docked": m.docked() if m.rover else None, "battery": m.battery() if m.rover else None,
             "media": m.media, "frame_seq": m.frame_seq, "frame_age": round(time.monotonic() - m.frame_at, 1) if m.frame else None,
