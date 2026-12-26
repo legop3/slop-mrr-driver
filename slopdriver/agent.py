@@ -47,7 +47,9 @@ class Agent:
         self.lens_votes = deque(maxlen=9)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
         self.last_photo = -99
+        self.sights = deque(maxlen=60)        # what it reported seeing, for finding a name
         self.request_read, self.mission_since = 0, time.monotonic()
+        self.name_from = 15
         self.lens_locked, self.lens_tries = False, 0
         self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
@@ -130,10 +132,15 @@ class Agent:
         fresh = [m for m in self.mrr.chat if m["seq"] > self.request_read and not m["mine"] and not m.get("bot")]
         self.request_read = self.mrr.chat_seq
         fresh = [m for m in fresh if called.search(m["text"]) and "http" not in m["text"]]
-        if not fresh or not self.cfg["chat_missions"] or mission and not self.giver:
+        if not fresh or not (self.cfg["chat_missions"] or self.cfg["own_name"]):
             return
         m = fresh[-1]
-        d = json.loads(await self.llm.see(brain.REQUEST, brain.request(m["name"], m["text"], mission), [], brain.REQUEST_SCHEMA, 170, .1))
+        d = json.loads(await self.llm.see(brain.REQUEST, brain.request(m["name"], m["text"], mission, self.cfg["nickname"]), [], brain.REQUEST_SCHEMA, 170, .1))
+        if d["kind"] == "rename":
+            await self._choose_name(f"{m['name']} said: {m['text']}")
+            return
+        if not self.cfg["chat_missions"] or mission and not self.giver:
+            return
         if d["kind"] == "mission" and len(d["mission"].strip()) > 5:
             self.new_mission(d["mission"], m["name"])
         elif d["kind"] == "cancel" and mission:
@@ -143,6 +150,40 @@ class Agent:
         self.event("mission", text=self.cfg["mission_goal"] or "cancelled", by=m["name"])
         self.chat_read = self.mrr.chat_seq
         await self._say(d["say"] or "ok", True)
+
+    async def _maybe_choose_name(self):
+        """A first name of its own once it has seen something of the place, then a rethink now and then."""
+        since = time.time() - float(self.store.get("named_at") or 0)
+        if self.cfg["own_name"] and self.decisions >= self.name_from and since > 6 * 3600:
+            self.name_from = self.decisions + 20         # when nothing comes of it, try again later
+            await self._choose_name()
+
+    async def _choose_name(self, wish=""):
+        if not self.cfg["own_name"] or wish and time.time() - float(self.store.get("named_at") or 0) < 300:
+            return
+        now = self.cfg["nickname"]
+        used = json.loads(self.store.get("old_names") or "[]")
+        people = [str(u.get("nickname") or "") for u in (self.mrr.session or {}).get("users") or [] if isinstance(u, dict)]
+        taken = sorted({n for n in people + [str(r.get("name") or r.get("id")) for r in self.mrr.roster] if n and n != now})
+        seen = list(dict.fromkeys(self.sights))
+        chat = [f"{c['name']}: {c['text'][:80]}" for c in self._chat()]
+        d = json.loads(await self.llm.see(brain.NAMING, brain.naming(now, taken[:30], used, seen[-1:-60:-6], chat, wish), [],
+                                          brain.NAMING_SCHEMA, 190, .9))
+        name = " ".join(d["name"].split())
+        same = {n.casefold() for n in taken + used + [now]}
+        if not re.fullmatch(r"[^\W\d_][\w '\-]{1,19}", name) or name.casefold() in same:
+            self.event("name", text=f"Did not take the name {name!r}")
+            return
+        try:
+            name = await self.mrr.rename(name)
+        except Exception as e:
+            self.event("error", text="Name change refused: " + str(e)[:120])
+            return
+        self.store.save({"nickname": name})
+        self.store.put("old_names", json.dumps((used + [now])[-12:]))
+        self.store.put("named_at", str(time.time()))
+        self.event("name", text=f"Now called {name}", idea=d["idea"])
+        await self._say(d["say"] if name.casefold() in d["say"].casefold() else f"I'm {name} now", True)
 
     def _heard(self):
         """Keep what people say about the mission until it ends; chat scrolls away."""
@@ -372,6 +413,7 @@ class Agent:
                         await asyncio.sleep(.3)
                     continue
                 await self._take_requests()
+                await self._maybe_choose_name()
                 await self._decide()
                 errors = 0
             except asyncio.CancelledError:
@@ -489,6 +531,7 @@ class Agent:
             name = f"{time.strftime('%H%M%S')}-{self.decisions:04}"
             (self.record_dir / (name + ".jpg")).write_bytes(jpeg)
             (self.record_dir / (name + ".txt")).write_text(text + "\n\n" + json.dumps(d))
+        self.sights.append(d["see"][:120])
         took = time.monotonic() - began
         self.seconds.append(took)
         self.latency += .3 * (took - self.latency)

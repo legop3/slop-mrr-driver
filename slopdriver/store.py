@@ -10,7 +10,7 @@ FREE_ROAM = "Explore on your own: see the whole place, look at interesting thing
 DEFAULTS = {
     "mrr_url": "", "nickname": "SlopDriver", "cookie_user_id": "", "admin_token": "", "ui_password": "",
     "auto_connect": True, "run_mode": "drive", "mission_goal": "", "rover": "",
-    "model": "qwen3.5-4b", "speed": 250, "speak_aloud": False, "chat_missions": True, "photos": True, "video_mode": "auto",
+    "model": "qwen3.5-4b", "speed": 250, "speak_aloud": False, "chat_missions": True, "photos": True, "own_name": True, "video_mode": "auto",
     "camera_height_cm": 20, "wheel_base_mm": 235,
 }
 OLD_GOALS = ("Be an independent MRR player", "Explore the surroundings and navigate")
@@ -38,7 +38,7 @@ def validate(changes, current):
     for k, lo, hi in (("speed", 60, 500), ("camera_height_cm", 3, 60), ("wheel_base_mm", 100, 600)):
         if type(c[k]) is not int or not lo <= c[k] <= hi:
             raise ValueError(f"{k} must be a whole number from {lo} to {hi}")
-    for k in ("auto_connect", "speak_aloud", "chat_missions", "photos"):
+    for k in ("auto_connect", "speak_aloud", "chat_missions", "photos", "own_name"):
         if type(c[k]) is not bool:
             raise ValueError("Invalid " + k)
     if c["run_mode"] not in ("drive", "observe", "paused"):

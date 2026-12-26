@@ -199,13 +199,14 @@ def test_chat_can_give_and_cancel_missions(agent, monkeypatch):
 
 def test_chat_cannot_replace_the_operators_mission(agent, monkeypatch):
     agent.new_mission("Go to the door")
-    assert not ask(agent, monkeypatch, "slop find the fish")
+    ask(agent, monkeypatch, "slop find the fish")
     assert agent.cfg["mission_goal"] == "Go to the door"
 
 
 def test_chat_missions_can_be_switched_off(agent, monkeypatch):
     agent.store.save({"chat_missions": False})
-    assert not ask(agent, monkeypatch, "slop find the fish")
+    ask(agent, monkeypatch, "slop find the fish")
+    assert agent.cfg["mission_goal"] == ""
 
 
 def test_picture_link_goes_out_with_the_message(agent, monkeypatch):
@@ -236,3 +237,42 @@ def test_message_still_goes_out_when_the_picture_host_is_down(agent, monkeypatch
     agent.last_said = -99
     asyncio.run(agent._say("Look, a fish", True, picture()))
     assert sent == ["Look, a fish"]
+
+
+def choose(agent, monkeypatch, name, wish="", **reply):
+    said = []
+
+    async def see(*_):
+        return json.dumps({"idea": "a whale", "name": name, "say": "Call me something"})
+
+    async def rename(n):
+        return n
+
+    async def say(text, *_):
+        said.append(text)
+    monkeypatch.setattr(agent.llm, "see", see)
+    monkeypatch.setattr(agent.mrr, "rename", rename)
+    monkeypatch.setattr(agent, "_say", say)
+    asyncio.run(agent._choose_name(wish))
+    return said
+
+
+def test_it_names_itself_and_keeps_the_name(agent, monkeypatch, tmp_path):
+    assert choose(agent, monkeypatch, "Blubber") == ["I'm Blubber now"]
+    assert Store(tmp_path / "t.sqlite").settings["nickname"] == "Blubber"
+    assert agent._names().search("hey blubber") and agent._names().search("hey slop")
+    choose(agent, monkeypatch, "Other", wish="Ann said: rename")        # too soon
+    assert agent.cfg["nickname"] == "Blubber"
+
+
+def test_it_cannot_take_a_name_that_is_taken_or_odd(agent, monkeypatch):
+    agent.mrr.session = {"users": [{"nickname": "Candy"}], "roster": [{"id": "Splat"}]}
+    for bad in ("candy", "Splat", "SlopDriver", "x", "http://a.b", "123"):
+        choose(agent, monkeypatch, bad)
+        assert agent.cfg["nickname"] == "SlopDriver"
+
+
+def test_it_leaves_the_name_alone_when_switched_off(agent, monkeypatch):
+    agent.store.save({"own_name": False})
+    choose(agent, monkeypatch, "Blubber")
+    assert agent.cfg["nickname"] == "SlopDriver"

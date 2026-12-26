@@ -123,26 +123,47 @@ def check(mission, hints):
 
 CHECK_SCHEMA = _obj({"main_thing": _text(70), "is_goal": {"type": "boolean"}, "close": {"type": "boolean"}})
 
+NAMING = """You are the mind of a small robot that drives around a real building, and you choose your own name. Pick one you would be proud of: short, original, easy to say, one or two words, friendly. Let it come from the things listed below, and never invent experiences; with nothing listed, just pick a name you like. Give it a twist: a character's name, not a label for an object, and not two words glued together. Never the plain word for a thing: a robot that saw a washing machine could be Rinsey or Sir Spinsalot, never Washer; one that kept hitting a lamp could be Bonkers or Dim Jim. Not a person's or another robot's name, no numbers, nothing rude.
+idea: what it comes from, in a few words. ideas: four quite different names. name: the best of them. say: one short, natural sentence telling people your new name.
+Answer with JSON."""
+
+
+def naming(current, taken, used, seen, chat, wish=""):
+    return "\n".join(filter(None, [
+        f"Your name now: {current}." + (" That is only a placeholder." if current == "SlopDriver" else ""),
+        "Things you saw today: " + "; ".join(seen) if seen else "",
+        "Recent chat: " + " | ".join(chat) if chat else "",
+        "Names already taken: " + ", ".join(taken) if taken else "",
+        "Names you had before, do not reuse: " + ", ".join(used) if used else "",
+        f"{wish}. If that contains a name for you, your new name is exactly that, unless it is rude or taken. Otherwise choose one yourself."
+        if wish else "Choose your new name."]))
+
+
+NAMING_SCHEMA = _obj({"idea": _text(90), "ideas": {"type": "array", "items": _text(20), "minItems": 4, "maxItems": 4}, "name": _text(20), "say": _text(110)})
+
 REQUEST = """You read the chat of a small robot called slop (or SlopDriver) and decide whether a message orders it to do something. Most messages do not: people talk about it, joke, complain and ask questions.
 meaning: what the writer wants, in a few words.
-kind: "mission" only for a direct order to drive to, find or look at something. "cancel" for an order to stop, drop or forget what it is doing. "none" for everything else, and always for orders to ram, hit, chase, block or annoy anyone or anything.
+kind: "rename" for asking it to change its name or suggesting one. "mission" only for a direct order to drive to, find or look at something. "cancel" for an order to stop, drop or forget what it is doing. "none" for everything else, and always for orders to ram, hit, chase, block or annoy anyone or anything.
 mission: for a mission, one plain sentence starting with a verb, with every detail given; otherwise "".
 say: for mission or cancel, a very short natural reply; otherwise "".
 Examples:
 "slop check out the washing machine, its the white thing" -> {"meaning": "go to the washing machine", "kind": "mission", "mission": "Go to the washing machine, a white thing.", "say": "Going to look at it."}
 "slop quit it with the washing machine" -> {"meaning": "stop that task", "kind": "cancel", "mission": "", "say": "Ok, dropping it."}
+"forget that slop, go to the door instead" -> {"meaning": "go somewhere else", "kind": "mission", "mission": "Go to the door.", "say": "Off to the door then."}
 "slop crash into the lamp" -> {"meaning": "damage the lamp", "kind": "none", "mission": "", "say": ""}
 "why is slop still not at the lamp" -> {"meaning": "complaint", "kind": "none", "mission": "", "say": ""}
 "did you find the lamp slop?" -> {"meaning": "question about progress", "kind": "none", "mission": "", "say": ""}
+"slop you should be called Lampy" -> {"meaning": "suggests a name", "kind": "rename", "mission": "", "say": ""}
+"bob got slop to run on his old laptop" -> {"meaning": "talks about the robot", "kind": "none", "mission": "", "say": ""}
 "im fixing slop tonight" -> {"meaning": "talks about the robot", "kind": "none", "mission": "", "say": ""}
 Answer with JSON."""
 
 
-def request(name, text, mission):
-    return (f"The robot is busy with: {mission}\n" if mission else "The robot has no task.\n") + f'{name} wrote: "{text}"'
+def request(name, text, mission, own="SlopDriver"):
+    return f"The robot is also called {own}.\n" + (f"The robot is busy with: {mission}\n" if mission else "The robot has no task.\n") + f'{name} wrote: "{text}"'
 
 
-REQUEST_SCHEMA = _obj({"meaning": _text(80), "kind": {"type": "string", "enum": ["mission", "cancel", "none"]},
+REQUEST_SCHEMA = _obj({"meaning": _text(80), "kind": {"type": "string", "enum": ["mission", "cancel", "rename", "none"]},
                        "mission": _text(200), "say": _text(100)})
 
 CHAT_SCHEMA = _obj({"say": _text(220), "remember": _text(140)})

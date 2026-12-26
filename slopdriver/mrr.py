@@ -252,6 +252,13 @@ class MRR:
         if reply.get("success") is not True:
             raise RuntimeError("MRR did not grant the rover")
 
+    async def rename(self, name):
+        """Change the nickname without reconnecting. Returns the name the server settled on."""
+        reply = await self.call("nickname:set", {"nickname": name})
+        if reply.get("success") is not True or not reply.get("nickname"):
+            raise RuntimeError("the server did not confirm it")
+        return str(reply["nickname"])[:32]
+
     async def say(self, text, aloud=False):
         payload = {"text": text, "bot": True}
         if aloud and self.permitted():

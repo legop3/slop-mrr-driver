@@ -52,6 +52,8 @@ Docking is the rover's own homing, which is unreliable, so it is a last resort: 
 
 People in chat can give it missions by name ("slop, go find the fish") and cancel them ("slop, stop that"). They can't replace a mission set in the dashboard, and it gives up on a chat mission after ten minutes. Turn this off in Settings.
 
+It chooses its own name after driving around for a bit, may change it every few hours, and people can ask it to ("slop, pick a new name"). It always answers to "slop" too. Typing a nickname in Settings turns this off.
+
 It can add a camera picture to a chat message, and does when it finishes a mission. Pictures go to [Litterbox](https://litterbox.catbox.moe), a free public host: anyone with the link can see them, and they are deleted after 3 days. Turn this off in Settings.
 
 Before each move to a spot, the model also boxes the obstacle nearest the path. If the rover is too wide to pass, it stops short of the thing or the model has to pick again.
