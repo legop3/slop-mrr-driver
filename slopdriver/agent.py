@@ -352,7 +352,7 @@ class Agent:
         self.mrr.rover, self.levelled = rid, False
         self._new_place()
         if rid:
-            saved = json.loads(self.store.get("lens:" + rid) or "null")
+            saved = self._saved_lens(rid)
             self.body, self.body_views, self.body_from = json.loads(self.store.get("body:" + rid) or "null"), [], None
             self.lens_turns.clear()
             self.lens_locked = bool(saved and saved[2:])
@@ -363,6 +363,20 @@ class Agent:
             self.lens = Lens(*(saved or (110, "pinhole"))[:2], cm / 100, tilt)
             self.camera_task = asyncio.create_task(self.mrr.camera(rid))
             self.event("rover", text=f"Driving {self.mrr.info.get('name') or rid}")
+
+    def _saved_lens(self, rid):
+        """Its measured lens, or that of a rover with the same camera.
+
+        Wheels slip on carpet, a turn comes out short, and that looks just like a
+        wider lens. So one good measurement counts for all rovers with that camera.
+        """
+        def camera(r):
+            profile = ((r.get("media") or {}).get("video") or {}).get("profile")
+            return profile if profile != "custom" else None
+        mine = next((camera(r) for r in self.mrr.roster if str(r.get("id")) == rid), None)
+        same = [rid] + [str(r.get("id")) for r in self.mrr.roster if mine and camera(r) == mine and str(r.get("id")) != rid]
+        saved = [json.loads(self.store.get("lens:" + r) or "null") for r in same]
+        return next((s for s in saved if s and s[2:]), saved[0])
 
     def _new_place(self):
         self.odo.reset()
@@ -750,7 +764,7 @@ class Agent:
     async def _move(self, d, move):
         """Start a move and stay until it ends, or is nearly over and it's time to look ahead."""
         turned_from = None
-        if move.kind == "turn" and not self.lens_locked and self.lens_tries < 20 and abs(move.heading - self.odo.heading) > math.radians(45):
+        if move.kind == "turn" and not self.lens_locked and self.body and self.lens_tries < 20 and abs(move.heading - self.odo.heading) > math.radians(45):
             # Until the lens is measured, pause early in the turn: pictures a
             # small known angle apart are what the measurement needs.
             way = math.copysign(math.radians(25), move.heading - self.odo.heading)
@@ -1016,6 +1030,8 @@ class Agent:
                     await self._laser_off()
                 result = "shone the laser for 4 seconds"
                 finished = "laser" in self.cfg["mission_goal"].lower() and "Laser done."
+            elif a == "headlight" and m.state.get("headlightOn") is d["on"]:
+                result = f"it was {'on' if d['on'] else 'off'} already"
             elif a == "headlight":
                 await m.command("headlight", {"headlight": {"action": "on" if d["on"] else "off"}})
             elif a == "honk":
@@ -1078,9 +1094,9 @@ class Agent:
             return im.width / im.height
 
     async def _learn_lens(self, before, after, turned):
-        if self.lens_locked:
+        if self.lens_locked or not self.body:            # its own bars would spoil the measurement
             return
-        scores = await asyncio.to_thread(lens_scores, before, after, turned)
+        scores = await asyncio.to_thread(lens_scores, before, after, turned, self.body)
         if not scores:
             return
         self.lens_turns.append(scores)

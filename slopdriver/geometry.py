@@ -75,7 +75,7 @@ def _gray(jpeg, width=160):
         return np.asarray(im.resize((width, round(width * im.height / im.width))), dtype=np.float32)
 
 
-def lens_scores(before, after, turned):
+def lens_scores(before, after, turned, body=None):
     """Evidence about the lens from one turn of the rover on the spot.
 
     `turned` is the odometry heading change in degrees (left positive). Every
@@ -88,9 +88,11 @@ def lens_scores(before, after, turned):
     if a.shape != b.shape:
         return None
     h, w = b.shape
-    # Middle of the picture only: real rovers have padded arms at both sides.
+    # Between the rover's own bars only. They don't move when it turns, and a
+    # bar in the measured part makes the lens look far wider than it is.
+    left, right = (max(.2, max(line[:int(len(line) * .55)]) + .02) if line else .2 for line in body or (None, None))
     # Upper part only: nearby floor shifts from parallax, not just rotation.
-    ys, xs = np.mgrid[int(h * .08):int(h * .52), int(w * .2):int(w * .8)]
+    ys, xs = np.mgrid[int(h * .08):int(h * .52), int(w * left):int(w * (1 - right))]
     u, v = 2 * (xs + .5) / w - 1, (2 * (ys + .5) / h - 1) * h / w
     s, c = math.sin(math.radians(turned)), math.cos(math.radians(turned))
     target = b[ys, xs]
@@ -117,7 +119,7 @@ def lens_scores(before, after, turned):
                 ok = np.ones_like(ox, bool)
                 pu, pv = ox / flat * theta, ry / flat * theta
             px, py = (pu + 1) * w / 2 - .5, (pv * w / h + 1) * h / 2 - .5
-            ok = ok & (px > w * .17) & (px < w * .83) & (py >= 0) & (py < h - 1)
+            ok = ok & (px > w * (left - .03)) & (px < w * (1.03 - right)) & (py >= 0) & (py < h - 1)
             if ok.sum() < target.size * .25:
                 continue
             p = a[py[ok].round().astype(int), px[ok].round().astype(int)]
@@ -213,7 +215,7 @@ def floor_scores(before, after, forward, turned, lens):
     x, y = (xs + .5) / w, (ys + .5) / h
     target, scores = b[ys, xs], {}
     s, c = math.sin(math.radians(turned)), math.cos(math.radians(turned))
-    for tilt in range(-6, 7, 2):
+    for tilt in range(-8, 15, 2):
         view = Lens(lens.hfov, lens.model, 1, tilt)
         right, up, fwd = view.rays(x, y, w / h)
         down = np.maximum(-up, 1e-3)

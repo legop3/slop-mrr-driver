@@ -479,3 +479,13 @@ def test_own_bars_are_blacked_out():
     Image.new("RGB", (640, 480), "white").save(out, "JPEG")
     im = Image.open(io.BytesIO(resize(out.getvalue(), 960, [[.2, .2, .2], None])))
     assert im.getpixel((80, 300))[0] < 20 and im.getpixel((400, 300))[0] > 235 and im.getpixel((950, 300))[0] > 235
+
+
+def test_same_camera_same_lens(agent):
+    def rover(name, profile):
+        return {"id": name, "media": {"video": {"profile": profile}}}
+    agent.mrr.session = {"roster": [rover("WALL-E", "rpicam"), rover("Freaky", "rpicam"), rover("Splat", "custom"), rover("Odd", "custom")]}
+    agent.store.put("lens:WALL-E", json.dumps([95, "fisheye", True]))
+    agent.store.put("lens:Splat", json.dumps([140, "fisheye", True]))
+    assert agent._saved_lens("Freaky") == [95, "fisheye", True]
+    assert agent._saved_lens("Splat")[0] == 140 and agent._saved_lens("Odd") is None
