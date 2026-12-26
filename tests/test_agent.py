@@ -482,9 +482,9 @@ def test_own_bars_are_blacked_out():
 
 
 def test_same_camera_same_lens(agent):
-    def rover(name, profile):
-        return {"id": name, "media": {"video": {"profile": profile}}}
-    agent.mrr.session = {"roster": [rover("WALL-E", "rpicam"), rover("Freaky", "rpicam"), rover("Splat", "custom"), rover("Odd", "custom")]}
+    def rover(name, top):
+        return {"id": name, "cameraServo": {"enabled": True, "pin": 12, "minPulseUs": 1100, "maxPulseUs": 2000, "minAngle": -20, "maxAngle": top}}
+    agent.mrr.session = {"roster": [rover("WALL-E", 25), rover("Freaky", 25), rover("Splat", 120), {"id": "Odd"}]}
     agent.store.put("lens:WALL-E", json.dumps([95, "fisheye", True]))
     agent.store.put("lens:Splat", json.dumps([140, "fisheye", True]))
     assert agent._saved_lens("WALL-E") == [95, "fisheye", True]

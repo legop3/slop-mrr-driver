@@ -371,8 +371,10 @@ class Agent:
         wider lens. So one good measurement counts for all rovers with that camera.
         """
         info = next((r for r in self.mrr.roster if str(r.get("id")) == rid), {})
-        profile = ((info.get("media") or {}).get("video") or {}).get("profile")
-        shared = "camera:" + profile if profile and profile != "custom" else None
+        # Nothing names the camera, but rovers built alike have the same tilt hardware.
+        servo = info.get("cameraServo") or {}
+        built = [servo.get(k) for k in ("pin", "minPulseUs", "maxPulseUs", "minAngle", "maxAngle")]
+        shared = "camera:" + json.dumps(built) if servo.get("enabled") and None not in built else None
         mine = json.loads(self.store.get("lens:" + rid) or "null")
         if mine and mine[2:]:
             if shared and not self.store.get(shared):

@@ -83,7 +83,7 @@ A mission only ends when a second, separate look at the picture agrees that the 
 
 ### Camera
 
-Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. It adds up the evidence from several turns and accepts the answer once no single turn could change it. Then it does the same for the camera's height and tilt, from how fast the floor streams past on straight drives. Both are saved per rover, and rovers with the same camera profile share the lens: on carpet the wheels slip, a turn comes out short, and that looks just like a wider lens. Until then it assumes 110 degrees and 10 cm. These numbers matter: with the height set to twice the real one, everything looks twice as far away and it drives into things.
+Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. It adds up the evidence from several turns and accepts the answer once no single turn could change it. Then it does the same for the camera's height and tilt, from how fast the floor streams past on straight drives. Both are saved per rover, and rovers with the same camera tilt hardware share the lens: on carpet the wheels slip, a turn comes out short, and that looks just like a wider lens. Until then it assumes 110 degrees and 10 cm. These numbers matter: with the height set to twice the real one, everything looks twice as far away and it drives into things.
 
 The camera is levelled whenever it takes over a rover, because whoever drove before may have left it tilted.
 
