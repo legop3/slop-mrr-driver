@@ -34,7 +34,7 @@ class MRR:
         self.settings, self.identity, self.http, self.event = settings, identity, http, event
         self.sio = socketio.AsyncClient(reconnection=False, request_timeout=8)
         self.on_sensors = self.on_assignment = lambda *a: None
-        self.on_permission_lost = None
+        self.on_permission_lost = self.rec = None
         self.rover, self.chat_seq = None, 0
         self.unfit = set()                    # rovers that turned out to lack sensors
         self._clear()
@@ -171,6 +171,8 @@ class MRR:
         async def state(d):
             if str(d.get("roverId")) == self.rover:
                 self.live_state = d.get("state") or {}
+                if self.rec:
+                    self.rec.changes("rover state", self.live_state)
                 if isinstance(self.live_state.get("dockingStatus"), dict):
                     self.live_dock = self.live_state["dockingStatus"]
 
@@ -220,15 +222,29 @@ class MRR:
                 or m.get("nickname") == self.settings["nickname"])
         if not mine and not seen:
             self.chat_seq += 1
+        if not seen:
+            self._note("chat", name=m.get("nickname"), text=m["text"], mine=bool(mine), bot=bool(m.get("bot")))
         self.chat.append({"seq": 0 if mine or seen else self.chat_seq, "name": str(m.get("nickname") or "Unknown")[:32],
                           "text": str(m["text"])[:300], "mine": bool(mine), "bot": bool(m.get("bot")), "at": 0 if seen else time.monotonic()})
 
     async def _session_changed(self):
+        if self.rec:
+            self.rec.changes("state", {"rover": self.assigned, "permitted": self.permitted(), "mode": (self.session or {}).get("mode"), "roster": self.roster})
         if self.rover and not self.permitted() and self.on_permission_lost:
             await self.on_permission_lost()
 
+    def _note(self, kind, **data):
+        if self.rec:
+            self.rec.write(kind, **data)
+
     async def call(self, event, payload, timeout=5):
-        reply = await self.sio.call(event, payload, timeout=timeout)
+        try:
+            reply = await self.sio.call(event, payload, timeout=timeout)
+        except Exception as e:
+            self._note("sent", what=event, data=payload, reply=repr(e))
+            raise
+        # The video reply holds an access token.
+        self._note("sent", what=event, data=payload, reply="(token)" if event == "video:request" else reply)
         if not isinstance(reply, dict) or reply.get("error"):
             raise RuntimeError(str(reply.get("error") if isinstance(reply, dict) else reply)[:200])
         return reply
@@ -290,6 +306,9 @@ class MRR:
     async def drive(self, left, right):
         """Fire and forget: wheel commands repeat at 10 Hz and must not queue up."""
         if self.connected and self.rover:
+            if self.rec:
+                self.rec.changes("wheels", {"left": left, "right": right})
+
             def rejected(reply=None):
                 if (left or right) and isinstance(reply, dict) and reply.get("error"):
                     self.drive_error = str(reply["error"])[:120]

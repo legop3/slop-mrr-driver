@@ -1,6 +1,7 @@
 """The driving loop: look, ask the model, do exactly what it said, tell it what happened."""
 import asyncio
 import contextlib
+import hashlib
 import io
 import json
 import logging
@@ -18,6 +19,7 @@ from .geometry import Lens, footprint, floor_scores, lens_scores, settled
 from .llm import LLM
 from .mrr import MRR
 from .pilot import Move, Pilot
+from .recorder import Recorder
 from .store import FREE_ROAM
 from .world import LIGHTS, Contacts, Odometry, Place, colour_name, direction
 
@@ -33,9 +35,11 @@ class Agent:
     def __init__(self, store, http, data_dir):
         self.store, self.http = store, http
         self.events = deque(maxlen=120)
+        self.rec = Recorder(pathlib.Path(data_dir) / "recordings", float(os.getenv("RECORD_GB", "10")))
         self.llm = LLM(data_dir, store.settings["model"])
-        self.llm.http = http
+        self.llm.http, self.llm.rec = http, self.rec
         self.mrr = MRR(store.settings, store.identity, http, self.event)
+        self.mrr.rec = self.rec
         self.odo, self.contacts, self.place = Odometry(), Contacts(), Place()
         self.pilot = Pilot(self.odo, self.contacts, self.place, self.mrr.drive, self.mrr.blocked)
         self.pilot.near = self._near
@@ -66,10 +70,6 @@ class Agent:
         self.seconds, self.latency = deque(maxlen=50), 2.5
         self.epoch = 0                        # bumped whenever pending decisions become void
         self.tasks, self.camera_task = [], None
-        # Set RECORD_DIR to keep every picture, prompt and answer for study.
-        self.record_dir = pathlib.Path(os.environ["RECORD_DIR"]) if os.getenv("RECORD_DIR") else None
-        if self.record_dir:
-            self.record_dir.mkdir(parents=True, exist_ok=True)
 
     @property
     def cfg(self):
@@ -78,12 +78,14 @@ class Agent:
     def event(self, kind, **body):
         self.events.append({"ts": time.time(), "kind": kind, **body})
         self.store.log(kind, body)
+        self.rec.write("event", what=kind, **body)
         log.info("%s %s", kind, json.dumps(body, ensure_ascii=False, default=str)[:400])
 
     def _sensors(self, s):
         self.odo.update(s)
         self.contacts.update(s, self.odo.travelled)
         self.place.step(self.odo.pose)
+        self.rec.changes("sensors", s, pose=[round(v, 3) for v in self.odo.pose])
 
     def _near(self):
         front = [self.mrr.sensors.get(k) for side, k in LIGHTS if side.startswith("front")]
@@ -96,8 +98,10 @@ class Agent:
 
     # ---- lifecycle ---------------------------------------------------------
     def start(self):
+        code = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(pathlib.Path(__file__).parent.glob("*.*")))).hexdigest()[:10]
+        self.rec.write("start", code=code, settings={k: v for k, v in self.store.public().items() if k != "cookie_user_id"})
         self.apply_settings()
-        self.tasks = [asyncio.create_task(t) for t in (self.llm.run(), self.pilot.run(), self._connection(), self._drive(), self._learn_floor())]
+        self.tasks = [asyncio.create_task(t) for t in (self.llm.run(), self.pilot.run(), self._connection(), self._drive(), self._learn_floor(), self._record_camera())]
 
     async def stop(self):
         with contextlib.suppress(Exception):
@@ -106,6 +110,20 @@ class Agent:
         for t in self.tasks + ([self.camera_task] if self.camera_task else []):
             t.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.rec.close()
+
+    async def _record_camera(self):
+        """What happened between the pictures the model looked at: one small picture a second while moving."""
+        seq = 0
+        while True:
+            await asyncio.sleep(1)
+            m = self.mrr
+            self.rec.changes("phase", {"phase": self.phase, "problem": self.problem})
+            if m.frame and m.frame_seq != seq and self.pilot.moving:
+                seq = m.frame_seq
+                with contextlib.suppress(OSError):
+                    small = await asyncio.to_thread(resize, m.frame, 480)
+                    self.rec.write("camera", picture=self.rec.picture(small), pose=[round(v, 3) for v in self.odo.pose])
 
     def apply_settings(self):
         c = self.cfg
@@ -689,10 +707,6 @@ class Agent:
         shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"], self._places())
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
-        if self.record_dir:
-            name = f"{time.strftime('%H%M%S')}-{self.decisions:04}"
-            (self.record_dir / (name + ".jpg")).write_bytes(jpeg)
-            (self.record_dir / (name + ".txt")).write_text(text + "\n\n" + json.dumps(d))
         self.sights.append(d["see"][:120])
         # Names are only given right after it spotted a robot by itself; told them
         # all the time, it recognises old friends in every pink tube.
@@ -751,6 +765,8 @@ class Agent:
         self.pilot.cruise = self._cruise()
         self.pilot.start(move)
         move.start = began_at
+        self.rec.write("move", did=brain.describe_action(d), move=move.kind, pose=self.odo.pose, target=move.target, heading=move.heading,
+                       distance=move.distance, push=move.push, speed=self.pilot.cruise, lens=[self.lens.hfov, self.lens.model, self.lens.height, self.lens.pitch])
         entry = self._record(d, "still moving", self.odo.pose)
         self.phase = {"go": "Driving", "turn": "Turning", "back": "Backing up"}[move.kind]
 
@@ -1060,10 +1076,6 @@ class Agent:
             return im.width / im.height
 
     async def _learn_lens(self, before, after, turned):
-        if self.record_dir:
-            name = f"turn-{time.strftime('%H%M%S')}-{turned:+.1f}"
-            (self.record_dir / (name + "-a.jpg")).write_bytes(before)
-            (self.record_dir / (name + "-b.jpg")).write_bytes(after)
         if self.lens_locked:
             return
         scores = await asyncio.to_thread(lens_scores, before, after, turned)

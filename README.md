@@ -96,9 +96,22 @@ Bumper or cliff sensors that are permanently on are detected and ignored once th
 - **Speak chat messages** also reads its messages aloud through the rover. Off by default.
 - The dashboard only listens on this computer. To open it from other devices on your network, set a dashboard password in Settings (the user name is `driver`), put `DASHBOARD_BIND=0.0.0.0` in a file named `.env` next to `compose.yaml`, and run `docker compose up -d`. Don't forward that port to the internet: there is no encryption. Use a VPN like Tailscale or WireGuard, or a reverse proxy with TLS.
 
-Environment variables: `LLM_URL` uses an already running llama-server instead of starting one. `RECORD_DIR` saves every picture, prompt and answer, which is the best way to see why it did something.
+Environment variables: `LLM_URL` uses an already running llama-server instead of starting one. `RECORD_GB` is the space for recordings (10 by default, 0 turns them off).
 
 Upgrading from the old version keeps your server address, nickname and identity. The old Ollama model in the volume is not used any more; `docker compose exec slop-mrr-driver rm -r /data/models/blobs /data/models/manifests` frees its 3.2 GB.
+
+## Recordings
+
+Everything it does is written to `/data/recordings`, one folder per hour: every question to the model with its exact pictures, prompt, allowed answers and answer; every command sent and the reply; wheel speeds, sensors and position whenever they change; chat, moves, results and errors; and one small picture a second while it moves. It is a `log.jsonl` with the pictures next to it. The oldest hours are deleted at 10 GB, and it stops recording when less than 5 GB of disk is free. Passwords and tokens are left out.
+
+```sh
+docker compose exec slop-mrr-driver python -m slopdriver.story                      # which hours there are
+docker compose exec slop-mrr-driver python -m slopdriver.story 20261226-15          # what happened
+docker compose exec slop-mrr-driver python -m slopdriver.story 20261226-15 --from 15:20:00 --to 15:21:00 --full
+docker compose cp slop-mrr-driver:/data/recordings/20261226-15 .                     # with pictures
+```
+
+Times are UTC in the container.
 
 ## Safety
 
@@ -122,5 +135,6 @@ python -m pytest
 | `slopdriver/geometry.py` | Pixel to floor position, lens and camera height measurement |
 | `slopdriver/grammar.py` | Keeps the answers valid and compact |
 | `slopdriver/mrr.py` | MRR connection, camera, chat, commands |
+| `slopdriver/recorder.py`, `story.py` | Records everything; prints it |
 | `slopdriver/photos.py` | Shares a camera picture as a link |
 | `slopdriver/llm.py` | Model download, llama-server, requests |

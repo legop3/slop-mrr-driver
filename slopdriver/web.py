@@ -60,6 +60,7 @@ async def action(request):
     try:
         p = await request.json()
         op = p.get("op")
+        a.rec.write("operator", op=op, **({"changed": sorted(p.get("settings") or {})} if op == "settings" else {"text": p.get("text")}))
         if op == "stop":
             a.store.save({"run_mode": "paused"})
             await a.void("stopped by the operator")

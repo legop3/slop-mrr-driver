@@ -32,7 +32,7 @@ class LLM:
         self.binary = os.getenv("LLAMA_SERVER", "llama-server")
         self.model = model
         self.state, self.detail, self.progress = "starting", "", None
-        self.proc = self.http = None
+        self.proc = self.http = self.rec = None
         self.last = {}
         self._restart = asyncio.Event()
 
@@ -177,5 +177,16 @@ class LLM:
             data = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
             content.append({"type": "image_url", "image_url": {"url": data}})
         content.append({"type": "text", "text": text})
-        return await self.ask([{"role": "system", "content": system}, {"role": "user", "content": content}],
-                              schema, max_tokens, temperature)
+        answer = error = None
+        began = time.monotonic()
+        try:
+            answer = await self.ask([{"role": "system", "content": system}, {"role": "user", "content": content}],
+                                    schema, max_tokens, temperature)
+            return answer
+        except BaseException as e:
+            error = repr(e)
+            raise
+        finally:
+            if self.rec:
+                self.rec.call(system, text, pictures, answer, error, seconds=round(time.monotonic() - began, 2), temperature=temperature,
+                              may_answer=schema, tokens=self.last if answer is not None else None)
