@@ -83,7 +83,7 @@ ARGS = {
 }
 
 
-def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=()):
+def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=(), lit=None):
     """One JSON shape per action. goal_seen is None without a mission, else the answer from look()."""
     if headings:
         # Describing every view before choosing keeps it from picking blind.
@@ -99,7 +99,8 @@ def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=
     for a in actions:
         # After a separate look the goal is already boxed.
         args = ({} if goal_seen and a in ("approach", "push") else
-                {"place": {"type": "string", "enum": list(places)}} if a == "return_to" else ARGS[a])
+                {"place": {"type": "string", "enum": list(places)}} if a == "return_to" else
+                {"on": {"const": not lit}} if a == "headlight" and lit is not None else ARGS[a])
         shapes.append(_obj({"things": THINGS, "plan": _text(150),
                             "act": {"const": a}, **args, **({"say": _text(180), **({"photo": {"type": "boolean"}} if photo else {})} if talk else {})}))
     return {"anyOf": shapes}
@@ -284,7 +285,7 @@ def describe_action(d):
             "face": lambda: f"face view {d['view']}"}.get(a, lambda: a)()
 
 
-def situation(*, mission, name, history, facts, chat, sensors, place, battery, extra=(), said=(), robots="", views=None, seen=None, hints=(), giver="", purpose=""):
+def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", views=None, seen=None, hints=(), giver="", purpose=""):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            (f"MISSION from {giver or 'your operator'}: " + mission) if mission else
@@ -294,11 +295,11 @@ def situation(*, mission, name, history, facts, chat, sensors, place, battery, e
         out.append(robots)
     if hints:
         out.append("What people told you about the mission. Believe it: " + " | ".join(hints))
-    if facts:
-        out.append("You remember: " + " | ".join(facts))
     if history:
+        # Only deeds. With a list of what it saw, or its notebook, in here it copies
+        # those things into every new picture instead of looking.
         out.append("What you did, oldest first. This is the past, not what is in the picture:")
-        out += [f"{i}. {h['did']} -> {h['result']}" + (f"; then you saw: {h['saw']}" if h.get("saw") else "") for i, h in enumerate(history, 1)]
+        out += [f"{i}. {h['did']} -> {h['result']}" for i, h in enumerate(history, 1)]
     out += place
     if chat:
         out.append("Chat:")

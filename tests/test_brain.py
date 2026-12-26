@@ -84,3 +84,14 @@ def test_tool_answers():
 
 def test_lists_of_texts_keep_their_space():
     assert '", " (' in to_grammar(brain.NAMING_SCHEMA) and '"," (int)' in to_grammar(brain.THINGS)
+
+
+def test_past_sights_and_notes_stay_out_of_the_driving_prompt():
+    text = brain.situation(mission="", name="Logan", history=[{"did": "go: couch", "result": "drove 1 m", "saw": "stuffed fish"}],
+                           chat=[], sensors=[], place=[], battery="")
+    assert "drove 1 m" in text and "stuffed fish" not in text
+
+
+def test_headlight_only_offers_a_change():
+    on = lambda lit: brain.schema(["headlight"], lit=lit)["anyOf"][0]["properties"]["on"]
+    assert on(True) == {"const": False} and on(False) == {"const": True} and on(None) == {"type": "boolean"}

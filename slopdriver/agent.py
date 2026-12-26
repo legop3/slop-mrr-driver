@@ -583,11 +583,11 @@ class Agent:
             extra.append("You have not used look_around in this area yet.")
         if views:
             # Choosing between views is about the pictures. History only makes it see what it hoped for.
-            return brain.situation(mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=[], facts=[], chat=[],
+            return brain.situation(mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=[], chat=[],
                                    hints=list(self.hints), sensors=out, place=self.place.describe(pose), battery="", views=views, robots=self._robots_in_mission())
         self.chat_seen = m.chat_seq
         return brain.situation(
-            mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h, facts=self.store.facts(6),
+            mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h,
             chat=self._chat(), sensors=out, place=self.place.describe(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
 
     # ---- the loop ----------------------------------------------------------
@@ -724,7 +724,7 @@ class Agent:
         talk = replying or time.monotonic() - self.last_said > self._chattiness()
         text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
         self.ai_frame, self.ai_text = jpeg if scan else pictures[0][1], text
-        shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"], self._places())
+        shape = brain.schema(actions, list(headings), seen and seen["goal_in_view"], talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"))
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
         self.sights.append(d["see"][:120])
@@ -742,8 +742,6 @@ class Agent:
             self._note_things(d, pose)
         self.decision, self.decisions = {**d, "did": brain.describe_action(d), "options": actions, "seconds": round(took, 1)}, self.decisions + 1
         self.chat_read = self.chat_seen
-        if self.history and not scan:
-            self.history[-1]["saw"] = d["see"] if seen else ""
         if self.cfg["run_mode"] == "observe":
             self._record(d, "not carried out: observe mode", pose)
             await asyncio.sleep(2)
