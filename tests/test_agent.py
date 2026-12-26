@@ -487,5 +487,7 @@ def test_same_camera_same_lens(agent):
     agent.mrr.session = {"roster": [rover("WALL-E", "rpicam"), rover("Freaky", "rpicam"), rover("Splat", "custom"), rover("Odd", "custom")]}
     agent.store.put("lens:WALL-E", json.dumps([95, "fisheye", True]))
     agent.store.put("lens:Splat", json.dumps([140, "fisheye", True]))
+    assert agent._saved_lens("WALL-E") == [95, "fisheye", True]
+    agent.mrr.session["roster"].pop(0)                                      # it went offline
     assert agent._saved_lens("Freaky") == [95, "fisheye", True]
     assert agent._saved_lens("Splat")[0] == 140 and agent._saved_lens("Odd") is None

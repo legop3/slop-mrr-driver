@@ -370,13 +370,15 @@ class Agent:
         Wheels slip on carpet, a turn comes out short, and that looks just like a
         wider lens. So one good measurement counts for all rovers with that camera.
         """
-        def camera(r):
-            profile = ((r.get("media") or {}).get("video") or {}).get("profile")
-            return profile if profile != "custom" else None
-        mine = next((camera(r) for r in self.mrr.roster if str(r.get("id")) == rid), None)
-        same = [rid] + [str(r.get("id")) for r in self.mrr.roster if mine and camera(r) == mine and str(r.get("id")) != rid]
-        saved = [json.loads(self.store.get("lens:" + r) or "null") for r in same]
-        return next((s for s in saved if s and s[2:]), saved[0])
+        info = next((r for r in self.mrr.roster if str(r.get("id")) == rid), {})
+        profile = ((info.get("media") or {}).get("video") or {}).get("profile")
+        shared = "camera:" + profile if profile and profile != "custom" else None
+        mine = json.loads(self.store.get("lens:" + rid) or "null")
+        if mine and mine[2:]:
+            if shared and not self.store.get(shared):
+                self.store.put(shared, json.dumps(mine))
+            return mine
+        return json.loads(shared and self.store.get(shared) or "null") or mine
 
     def _new_place(self):
         self.odo.reset()
