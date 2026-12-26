@@ -278,7 +278,7 @@ def parse(text, actions, headings=(), seen=None):
         if d.get("view") not in headings:
             raise ValueError("Unknown view")
         out["see"] = "; ".join(f"{k}: {d.get(k, '')}" for k in headings)
-        out["view"], out["views"] = d["view"], {k: str(d.get(k, "")).strip(" .") for k in headings}
+        out["view"], out["views"] = d["view"], {k: re.sub(r"^(far )?(ahead|behind|left|right)([- ](left|right))?: *", "", str(d.get(k, "")).strip(" ."), flags=re.I) for k in headings}
     return out
 
 

@@ -107,3 +107,8 @@ def test_looking_knows_nothing_of_the_past_and_deciding_lists_nothing():
     assert "Mission" not in brain.eyes("") and set(brain.eyes_schema("")["properties"]) == {"things"}
     assert all("things" in o["properties"] for o in brain.eyes_schema("find it")["anyOf"])
     assert all("things" not in o["properties"] for o in brain.schema(["go", "turn_left"])["anyOf"])
+
+
+def test_views_are_kept_without_the_old_direction():
+    d = brain.parse('{"A": "Behind-left: a couch.", "B": "left shoe, wall", "plan": "p", "act": "face", "view": "A"}', ["face"], ["A", "B"])
+    assert d["views"] == {"A": "a couch", "B": "left shoe, wall"}
