@@ -93,7 +93,7 @@ function renderNow(){const n=N,d=n.doing,m=n.move,last=n.calls[n.calls.length-1]
  if(n.shown.id&&n.shown.id!==wanted){wanted=n.shown.id;$('img').src='/api/seen.jpg?id='+wanted}
  drawMarks(loaded===n.shown.id?n.shown:{marks:[],dot:null});
  const box=$('says').parentNode,low=box.scrollHeight-box.scrollTop-box.clientHeight<30;
- list($('says'),[...c.flatMap(lines),busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});
+ list($('says'),[...c.flatMap(lines).map(q=>q[2]&&mine?[q[0],d.did.replace('_',' '),q[2]]:q),busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});
  $('doing').hidden=busy||!mine;if(mine){const r=m?'':d.result;put($('dwhat'),m||!r?'Doing it now':'What came of it');put($('dtext'),m?`${m.left}${m.unit} of ${m.whole}${m.unit} to go`:r);$('dtext').className=/not driven|bumped|failed|stuck|could not|not finished/.test(r)?'bad':'';
   $('bar').hidden=!m;$('bar').firstChild.style.width=m&&m.whole?Math.max(0,Math.min(100,100*(1-m.left/m.whole)))+'%':'0'}
  if(low)box.scrollTop=box.scrollHeight}

@@ -341,7 +341,8 @@ class MRR:
                         self.event("camera", text=f"Video stream failed ({(str(e) or type(e).__name__)[:100]}); using snapshots")
                 await self._snapshots(rid, 12)
             except Exception as e:
-                self.event("camera", text=(str(e) or type(e).__name__)[:160])
+                if self.connected:
+                    self.event("camera", text=(str(e) or type(e).__name__)[:160])
             await asyncio.sleep(2)
 
     async def _snapshots(self, rid, seconds):
