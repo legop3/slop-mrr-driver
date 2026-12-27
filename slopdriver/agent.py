@@ -70,7 +70,7 @@ class Agent:
         self._dark, self.saw_robot = (-1, False), False
         self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
         self.tally = Counter(forward=0, bumps=0, refused=0)
-        self.seconds, self.latency = deque(maxlen=50), 2.5
+        self.seconds = deque(maxlen=50)
         self.epoch = 0                        # bumped whenever pending decisions become void
         self.tasks, self.camera_task = [], None
 
@@ -284,7 +284,7 @@ class Agent:
         angle = min(servo.get("maxAngle") or 0, level + (45 if (servo.get("maxAngle") or 0) > 60 else 25)) if up else level
         await self.mrr.command("servo", {"servo": {"angle": angle}})
         await asyncio.sleep(.5)
-        await self._settle()
+        await self._settle(time.monotonic())
 
     async def _level_camera(self):
         """Whoever drove before may have left the camera tilted."""
@@ -311,7 +311,7 @@ class Agent:
             await asyncio.sleep(.5)
             now = time.monotonic()
             try:
-                if not self.cfg["auto_connect"] or not self.cfg["mrr_url"]:
+                if not self.cfg["auto_connect"] or not self.cfg["mrr_url"] or self.cfg["run_mode"] == "paused":
                     if self.mrr.connected:
                         await self.void("disconnected")
                         await self.mrr.disconnect()
@@ -636,10 +636,10 @@ class Agent:
             return "Model: " + self.llm.state
         if not self.cfg["mrr_url"]:
             return "Set the MRR server address in Settings"
+        if self.cfg["run_mode"] == "paused":
+            return "Stopped, " + ("leaving MRR" if m.connected else "not on MRR")
         if not m.connected or m.session is None:
             return "Connecting to MRR"
-        if self.cfg["run_mode"] == "paused":
-            return "Paused"
         if not m.rover:
             return "Waiting for a rover"
         if not m.roomba(m.rover):
@@ -711,15 +711,16 @@ class Agent:
             return ""
 
     async def _decide(self):
+        # One picture, one decision, one move, and only then the next picture.
+        self.phase = "Standing still for the next picture"
+        await self._settle()
         epoch, actions = self.epoch, self.actions()
         self._heard()
         jpeg, taken = self.mrr.frame, self.mrr.frame_at
-        # The picture is slightly old; use the pose from when it was taken, so a
-        # target picked while rolling still lands on the right spot.
         pose = self.odo.at(taken - .15)
         pictures = [("", await asyncio.to_thread(resize, jpeg, 960, self.body))]
-        rolling, began, seen = self.pilot.move, time.monotonic(), None
-        self.phase = "Driving and thinking" if rolling else "Thinking"
+        began, seen = time.monotonic(), None
+        self.phase = "Thinking"
         self._show(pictures[0][1], taken)
         if not self.mrr.docked():
             mission = self.cfg["mission_goal"]
@@ -746,7 +747,6 @@ class Agent:
         self.saw_robot = not self.saw_robot and bool(re.search(r"\b(robot|roomba|rover)\b", d["see"], re.I))
         took = time.monotonic() - began
         self.seconds.append(took)
-        self.latency += .3 * (took - self.latency)
         if epoch != self.epoch:
             return
         self.place.looked(pose)
@@ -761,10 +761,6 @@ class Agent:
             return
         if d["say"]:
             asyncio.create_task(self._say(d["say"], replying, jpeg if d["photo"] else None))
-        if rolling and rolling.done.is_set() and not rolling.ok:
-            # It hit something while the model was thinking. The answer was
-            # based on a picture from before that, so throw it away and look again.
-            return
         self.doing = {"did": brain.describe_action(d), "plan": d["plan"], "picture": self.shown["id"], "at": time.monotonic(), "result": ""}
         await self._act(d, pose)
 
@@ -804,7 +800,7 @@ class Agent:
         return entry
 
     async def _move(self, d, move):
-        """Start a move and stay until it ends, or is nearly over and it's time to look ahead."""
+        """Carry out a move until it ends and the rover stands still again."""
         turned_from = None
         if move.kind == "turn" and not self.lens_locked and self.body and self.lens_tries < 20 and abs(move.heading - self.odo.heading) > math.radians(45):
             # Until the lens is measured, pause early in the turn: pictures a
@@ -819,7 +815,6 @@ class Agent:
                 await self._learn_lens(before, self.mrr.frame, math.degrees(self.odo.heading - turned_from))
         before, before_heading = self.mrr.frame, self.odo.heading
         began_at = self.odo.pose if turned_from is None else (*self.odo.pose[:2], turned_from)
-        settled = move.kind != "go"
         self.pilot.cruise = self._cruise()
         self.pilot.start(move)
         move.start = began_at
@@ -842,26 +837,19 @@ class Agent:
                 doing["result"] = entry["result"]
             self.event("result", did=entry["did"], result=entry["result"])
         task = asyncio.create_task(finish())
-        while not move.done.is_set():
-            if not settled and not move.push and self.pilot.eta() < self.latency * 1.15 and self.odo.source != "none":
-                return      # keep rolling; the next decision starts now
-            await asyncio.sleep(.04)
         await task
-        if settled:
-            await self._settle()
-            if move.kind == "turn" and before and self.mrr.frame:
-                await self._learn_lens(before, self.mrr.frame, math.degrees(self.odo.heading - before_heading))
+        await self._settle()
+        if move.kind == "turn" and before and self.mrr.frame:
+            await self._learn_lens(before, self.mrr.frame, math.degrees(self.odo.heading - before_heading))
 
-    async def _settle(self):
-        """Wait for a picture taken after the rover came to rest."""
-        seq = self.mrr.frame_seq
-        await asyncio.sleep(.3)
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(self._fresh_frame(seq + 1), 1.5)
-
-    async def _fresh_frame(self, seq):
-        while self.mrr.frame_seq <= seq:
-            await asyncio.sleep(.04)
+    async def _settle(self, since=0):
+        """Wait for a picture taken after the rover came to rest, going by its wheels. The video runs about 0.1 s behind."""
+        began = time.monotonic()
+        while (now := time.monotonic()) - began < 3:
+            rest = max(since, self.pilot.ended, self.odo.moved_at)
+            if not self.pilot.moving and now - rest > .25 and self.mrr.frame_at > rest + .15:
+                return
+            await asyncio.sleep(.03)
 
     def _cruise(self):
         limit = self.mrr.info.get("maxWheelSpeed")
@@ -900,8 +888,6 @@ class Agent:
             if in_path:
                 gap, thing = in_path                # from the middle of the rover
                 if gap < CLEAR + .15:
-                    if self.pilot.moving:
-                        await self.pilot.halt("you chose to stop")
                     self._record(d, f"not driven: {thing} is in the way there, you are too wide to pass. " + self._room(d, pose))
                     return
             # A thing pointed at above the floor line is far or tall: head for it, then look again.
@@ -920,14 +906,7 @@ class Agent:
                 if room < math.dist((sx, sy), (x, y)):
                     way = math.atan2(y - sy, x - sx)
                     x, y, d["short"] = sx + room * math.cos(way), sy + room * math.sin(way), in_path[1]
-            if self.pilot.moving and self._passed((x, y)):
-                # Chosen from a picture taken on the way: by now it is there.
-                await self.pilot.halt("you got there")
-                self._record(d, "already there")
-                return
             if a != "push" and self.place.in_the_way(self.odo.pose, (x, y)):
-                if self.pilot.moving:
-                    await self.pilot.halt("you chose to stop")
                 self._record(d, "not driven: that line goes straight back into what you just hit. Turn well away or pick a spot far to the side")
                 return
             self.contacts.pushing = a == "push"
@@ -948,8 +927,6 @@ class Agent:
         elif a == "back_up":
             await self._move(d, Move("back", distance=d["cm"] / 100))
         else:
-            if self.pilot.moving and a != "headlight":
-                await self.pilot.halt("you chose to stop")
             await self._other(d)
 
     def _note_things(self, d, pose):
@@ -988,11 +965,6 @@ class Agent:
         if not spans:
             return "Nothing ahead has room for you: turn"
         return "Past the things you listed there is room for you at x " + " or ".join(f"{a} to {b}" for a, b in spans[:3]) + ", or turn"
-
-    def _passed(self, spot):
-        """Is a nearby spot no longer in front of the rover?"""
-        bearing, dist = self.place.relative(self.odo.pose, *spot)
-        return dist < .6 and abs(bearing) > 75
 
     async def _other(self, d):
         a, m = d["act"], self.mrr
@@ -1191,7 +1163,7 @@ class Agent:
 
     # ---- dashboard ---------------------------------------------------------
     def now(self):
-        """What changes many times a second: the question it is answering, the move it is making, the sensors."""
+        """What changes many times a second: the question it is answering and the move it is making."""
         m, t, move, shown = self.mrr, time.monotonic(), self.pilot.move, self.shown
         calls = [{"call": CALLS.get(c["system"], "think"), "picture": bool(c["pictures"]), "seconds": round((c["ended"] or t) - c["began"], 1),
                   "stage": "done" if c["ended"] else "writing" if c["text"] else "reading", "says": partial(c["text"])} for c in list(self.llm.calls)]
@@ -1199,14 +1171,11 @@ class Agent:
         if not marks and calls and calls[-1]["call"] == "look":
             marks = self._marks(calls[-1]["says"])
         doing = self.doing and {**self.doing, "at": round(t - self.doing["at"], 1)}
-        x, y, h = self.odo.pose
         return {
             "phase": self.phase, "problem": self.problem, "rev": [self.decisions, self.events[-1]["ts"] if self.events else 0, m.chat_seq],
             "shown": {"id": shown["id"], "age": round(t - shown["taken"], 1), "marks": marks, "dot": shown["dot"]}, "calls": calls,
-            "doing": doing, "move": self._progress(move), "aim": self._aim(move), "wheels": self.pilot.wheels,
-            "media": m.media, "frame_age": round(t - m.frame_at, 1) if m.frame else None,
-            "pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "target": move.target if move and move.kind == "go" else None,
-            "contacts": sorted(self.contacts.active), "lights": {k: v for k, v in m.sensors.items() if k.startswith("lightBump")},
+            "doing": doing, "move": self._progress(move), "aim": self._aim(move),
+            "media": m.media if m.connected else "off", "frame_age": round(t - m.frame_at, 1) if m.frame and m.connected else None,
         }
 
     def _progress(self, move):

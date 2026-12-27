@@ -41,7 +41,7 @@ class Pilot:
         self.cruise = 250
         self.move = None
         self.wheels = (0, 0)
-        self._sent = 0
+        self._sent = self.ended = 0
         self._ignore = set()        # contacts already present when the move began
 
     @property
@@ -62,6 +62,7 @@ class Pilot:
     def _finish(self, result, ok=False):
         m, self.move = self.move, None
         if m:
+            self.ended = time.monotonic()
             m.result, m.ok = result, ok
             m.done.set()
 
@@ -76,20 +77,6 @@ class Pilot:
         if force or pair != self.wheels and pair == (0, 0) or any(pair) and now - self._sent >= .095:
             self.wheels, self._sent = pair, now
             await self.send(*pair)
-
-    def eta(self):
-        """Rough seconds left in the current move."""
-        m = self.move
-        if not m:
-            return 0
-        x, y, h = self.odo.pose
-        if m.kind == "go":
-            d = math.dist((x, y), m.target)
-            err = abs(wrap(math.atan2(m.target[1] - y, m.target[0] - x) - h))
-            return d * 1000 / self.cruise + err / 1.2
-        if m.kind == "turn":
-            return abs(m.heading - h) / 1.2
-        return 1
 
     def _hit(self):
         """A new bump, drop or cliff since this move began."""

@@ -8,66 +8,45 @@ button.on{border-color:var(--go);color:var(--go)}#stop{background:var(--stop);bo
 header{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--head);border-bottom:1px solid var(--line);flex-wrap:wrap}
 h1{font-size:14px;margin:0;white-space:nowrap}#phase{flex:1;min-width:180px;color:var(--go);font-family:var(--mono)}#phase.bad{color:var(--warn)}
 #tiles{display:flex;gap:16px;font-family:var(--mono);font-variant-numeric:tabular-nums;margin-right:8px;flex-wrap:wrap}#tiles div{white-space:nowrap}#tiles span{color:var(--dim);margin-right:5px}
-main{flex:1;min-height:0;display:grid;gap:6px;padding:6px;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr)}
+main{flex:1;min-height:0;display:grid;gap:6px;padding:6px;grid-template-columns:minmax(0,2.3fr) minmax(300px,1fr)}
 .col{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
 section{background:var(--card);border:1px solid var(--line);border-radius:5px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
 h2{font-size:11px;font-weight:600;color:var(--dim);margin:0;padding:4px 9px;background:var(--head);border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;min-height:27px}
-h2 .sp{flex:1}h2 button{padding:1px 8px;font-size:11px}
 .body{padding:8px 9px;overflow:auto;min-height:0;flex:1;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#3a444b transparent}
 .cam{flex:1;min-height:0;min-width:0;container-type:size;display:grid;place-items:center;background:#000}
 .view{position:relative;--ar:1.3333;aspect-ratio:var(--ar);width:min(100cqw,calc(100cqh*var(--ar)))}.view>img,.view>canvas,.view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 #aim{fill:none;stroke:var(--go);stroke-width:4;stroke-linecap:round;overflow:hidden}#aim *{vector-effect:non-scaling-stroke}
-#wheels,#think{border-top:1px solid var(--line);padding:7px 10px}#wheels.on{background:#13251a}
-.big{font-size:17px;font-weight:650;line-height:1.25}#wheels.on .big,.say .do{color:var(--go)}
-#bar{height:6px;background:#222a2f;border-radius:3px;margin:6px 0 4px;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--go)}
+#bar{height:8px;background:#222a2f;border-radius:4px;margin:5px 0 4px;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--go)}
 #model.busy{border-color:var(--info)}#pair{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
-#steps{display:flex;gap:6px;flex-wrap:wrap;padding:7px 9px 0}.step{border:1px solid var(--line);border-radius:4px;padding:1px 8px;color:var(--dim);font-family:var(--mono);font-size:12px}.step.on{border-color:var(--info);color:var(--info)}.step.ok{color:var(--go)}
-.side{display:flex;flex-direction:column;min-height:0}.say p{margin:0 0 7px}.say small{display:block;color:var(--dim);font-size:11px}.say .do{font-size:17px;font-weight:650}
+#steps{display:flex;gap:4px;padding:8px}.step{flex:1;border:1px solid var(--line);border-radius:4px;padding:5px 10px;color:var(--dim);min-width:0}.step b{display:block;font-size:14px;font-weight:650}.step span{font-family:var(--mono);font-size:12px;white-space:nowrap}
+.step.on{border-color:var(--info);background:#12222e;color:var(--info)}.step.ok b{color:var(--ink)}#pair.old .cam{opacity:.35}#lview.old{opacity:.25}
+.side{display:flex;flex-direction:column;min-height:0}.say{font-size:16px;padding:4px 14px 10px}.say p{margin:0 0 12px}.say small{display:block;color:var(--dim);font-size:12px}.say .do{font-size:21px;font-weight:650;color:var(--go)}
 .caret::after{content:"";display:inline-block;width:7px;height:13px;margin-left:3px;background:var(--info);vertical-align:-2px;animation:b 1s steps(2) infinite}@keyframes b{50%{opacity:0}}@media(prefers-reduced-motion:reduce){.caret::after{animation:none}}
 #dot{position:absolute;width:26px;height:26px;margin:-13px;border:3px solid var(--go);border-radius:50%;box-shadow:0 0 0 2px #000a;display:none}
 .box{position:absolute;border:2px solid var(--warn);border-radius:2px;pointer-events:none}.box.goal{border-color:var(--info)}.box span{position:absolute;left:0;top:0;background:#000c;color:#fff;font-size:11px;line-height:1.35;padding:0 4px;white-space:nowrap}
-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 12px;margin:0}dt{color:var(--dim);white-space:nowrap}dd{margin:0;overflow-wrap:anywhere}
-.num dd,pre,time{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12px}
-.num{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr)}
-#thoughts,#facts{list-style:none;margin:0;padding:0}#thoughts li{padding:6px 0;border-top:1px solid var(--line)}#thoughts li:first-child{border:0;padding-top:0}#thoughts b{color:var(--go);font-weight:600}#thoughts li.evt b{color:var(--info)}
+time{font-family:var(--mono);font-size:12px}
+#thoughts{list-style:none;margin:0;padding:0}#thoughts li{padding:6px 0;border-top:1px solid var(--line)}#thoughts li:first-child{border:0;padding-top:0}#thoughts b{color:var(--go);font-weight:600}#thoughts li.evt b{color:var(--info)}
 .bad{color:var(--warn)}.dim{color:var(--dim)}time{float:right;color:var(--dim);margin-left:8px}
 a{color:var(--info)}#chat p{margin:0 0 3px}#chat b{color:var(--info)}#chat .me b{color:var(--go)}
 form.row{display:flex;gap:6px;padding:6px 9px;border-top:1px solid var(--line)}.row input{flex:1;min-width:0}
-pre{white-space:pre-wrap;margin:0;line-height:1.45}
-canvas{display:block;width:100%;height:100%}
-table{border-collapse:collapse;width:100%}td{padding:2px 8px 2px 0;vertical-align:top}td:last-child{padding:2px 0}.sw{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;width:min(620px,94vw);max-height:90vh;padding:16px}dialog::backdrop{background:#000a}
 label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label select{color:var(--ink)}label.check{display:flex;align-items:center;gap:8px}
-@media(max-width:1450px){main{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.85fr);grid-template-rows:minmax(560px,calc(100vh - 60px)) 380px;overflow:auto}.col.wide{grid-column:1/-1;flex-direction:row}.col.wide section{flex:1!important}}
-@media(max-width:900px){body{height:auto}main{display:block}.col,.col.wide{flex-direction:column;margin-bottom:6px}section{max-height:70vh;min-height:120px;flex:none!important}.cam{flex:none;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#live,#model{max-height:none}#mapbox{height:280px}#bodybox{height:200px}#spark{height:70px}}
+@media(max-width:900px){html,body{height:auto}main{display:block}.col{margin-bottom:6px}section{max-height:70vh;flex:none!important}.cam{flex:none!important;height:auto!important;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#live,#model{max-height:none}}
 </style>
 <header><h1 id="title">SlopDriver</h1><div id="phase" role="status">Loading</div><div id="tiles"></div>
 <button id="drive">Drive</button><button id="observe">Observe only</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
 <main>
 <div class="col">
- <section id="live" style="flex:1.25"><h2>Live camera<span id="camnote" class="dim"></span></h2>
-  <div class="cam"><div class="view" id="lview"><canvas id="lcam"></canvas><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div></div>
-  <div id="wheels"><div class="big" id="wnow"></div><div id="bar"><i></i></div><div id="wmore" class="dim"></div></div></section>
- <section id="model" style="flex:1"><h2><span id="mnote"></span></h2>
+ <section id="model" style="flex:2.6"><h2 id="mnote"></h2><div id="steps"></div>
   <div id="pair"><div class="cam"><div class="view" id="view"><img id="img" alt="The picture the model is thinking about"><div id="marks"></div><div id="dot"></div></div></div>
-  <div class="side"><div id="steps"></div><div class="body say" id="says"></div></div></div></section>
+  <div class="side"><div class="body say"><div id="says"></div><div id="doing" hidden><p><small id="dwhat"></small><span id="dtext"></span></p><div id="bar"><i></i></div></div></div></div></div></section>
+ <section style="flex:1"><h2>Before this</h2><div class="body"><ul id="thoughts"></ul></div></section>
 </div>
 <div class="col">
+ <section id="live" style="flex:none"><h2>Live camera<span id="camnote" class="dim"></span></h2>
+  <div class="cam" style="flex:none;height:min(30vh,24vw)"><div class="view" id="lview"><canvas id="lcam"></canvas><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div></div></section>
  <section style="flex:none"><h2>Goal</h2><div class="body" id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Give it a mission (empty = its own goals)" aria-label="Mission"><button>Set</button><button type="button" id="newgoal" title="Drop its own goal and let it pick another">New goal</button></form></section>
- <section style="flex:1.5"><h2>Train of thought</h2><div class="body"><ul id="thoughts"></ul></div></section>
  <section style="flex:1"><h2>Chat</h2><div class="body" id="chat"></div><form class="row" id="cform"><input id="ctext" maxlength="300" placeholder="Send as the bot" aria-label="Chat message"><button>Send</button></form></section>
-</div>
-<div class="col">
- <section style="flex:1.1"><h2>Measured path</h2><div id="mapbox" style="flex:1;min-height:0"><canvas id="map"></canvas></div></section>
- <section style="flex:.75"><h2>Bumper, proximity and wheels</h2><div id="bodybox" style="flex:1;min-height:0"><canvas id="bodyc"></canvas></div></section>
- <section style="flex:none"><h2>Telemetry</h2><div class="body"><dl class="num" id="stats"></dl></div></section>
- <section style="flex:none"><h2>Robots</h2><div class="body"><table id="robots"></table></div></section>
-</div>
-<div class="col wide">
- <section style="flex:none"><h2>Seconds per decision</h2><div id="spark" style="height:64px"><canvas id="sparkc"></canvas></div></section>
- <section style="flex:1.4"><h2>Exact text the model was given</h2><div class="body"><pre id="prompt"></pre></div></section>
- <section style="flex:1"><h2>Event log</h2><div class="body"><pre id="log"></pre></div></section>
- <section style="flex:none;max-height:22%"><h2>Remembered facts<span class="sp"></span><button id="forget">Forget all</button></h2><div class="body"><ul id="facts"></ul></div></section>
 </div>
 </main>
 <dialog id="sbox"><form id="sform"></form></dialog>
@@ -77,33 +56,7 @@ const put=(e,t)=>{t=t??'';if(e.textContent!==t)e.textContent=t};
 const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
 async function act(op,more={}){const r=await fetch('/api/action',{method:'POST',headers:{'content-type':'application/json','X-Driver-Request':'1'},body:JSON.stringify({op,...more})});const j=await r.json();if(j.error)alert(j.error);tick();return j}
 function list(e,items,make){const key=JSON.stringify(items);if(e.dataset.k===key)return;e.dataset.k=key;e.replaceChildren(...items.map(make))}
-const pairs=(e,o)=>list(e,Object.entries(o).filter(p=>p[1]!=null&&p[1]!=='').flatMap(([k,v])=>[['dt',k],['dd',String(v)]]),([t,x])=>el(t,x));
-function pen(c){const r=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*r;c.height=H*r;const g=c.getContext('2d');g.scale(r,r);g.font='11px system-ui';return[g,W,H]}
-function drawMap(){const[g,W,H]=pen($('map')),m=S.map,things=m.things||[],pts=[...m.trail,m.pose,...m.bumps,...Object.values(m.landmarks),...(m.target?[m.target]:[])];
- const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
- const k=Math.min((W-50)/Math.max(2,y1-y0),(H-40)/Math.max(2,x1-x0)),cx=(x0+x1)/2,cy=(y0+y1)/2,P=(x,y)=>[W/2-(y-cy)*k,H/2-(x-cx)*k];
- g.strokeStyle='#ffffff0c';g.lineWidth=1;g.beginPath();for(let i=-30;i<30;i++){const[a]=P(0,Math.round(cy)+i),[,b]=P(Math.round(cx)+i,0);g.moveTo(a,0);g.lineTo(a,H);g.moveTo(0,b);g.lineTo(W,b)}g.stroke();
- g.lineWidth=2;g.strokeStyle='#f0b45a88';for(const t of things){g.beginPath();t[1].forEach((p,i)=>g[i?'lineTo':'moveTo'](...P(...p)));g.stroke()}
- g.strokeStyle='#5fd08a99';g.beginPath();m.trail.forEach((p,i)=>g[i?'lineTo':'moveTo'](...P(...p)));g.stroke();
- g.fillStyle='#e5615a';m.bumps.forEach(b=>{const[a,z]=P(b[0],b[1]);g.fillRect(a-3,z-3,6,6)});
- for(const[n,p]of Object.entries(m.landmarks)){const[a,z]=P(...p);g.fillStyle='#8b979f';g.fillRect(a-2,z-2,4,4);g.fillText(n,a+5,z+4)}
- const[a,z]=P(m.pose[0],m.pose[1]),h=m.pose[2]*Math.PI/180;
- if(m.target){const t=P(...m.target);g.strokeStyle='#5fd08a';g.beginPath();g.moveTo(a,z);g.lineTo(...t);g.stroke();g.beginPath();g.arc(...t,5,0,7);g.stroke()}
- g.fillStyle='#e3e8eb';g.beginPath();g.moveTo(a-Math.sin(h)*11,z-Math.cos(h)*11);g.lineTo(a-Math.sin(h+2.5)*8,z-Math.cos(h+2.5)*8);g.lineTo(a-Math.sin(h-2.5)*8,z-Math.cos(h-2.5)*8);g.fill();
- g.fillStyle='#8b979f';g.fillRect(10,H-10,k,2);g.fillText('grid 1 m, red = bump, orange = things boxed lately',10,H-15)}
-function drawBody(){const[g,W,H]=pen($('bodyc')),s=S.sensors||{},R=Math.min(H*.36,W*.2),cx=W/2,cy=H*.56;
- const keys=['Left','FrontLeft','CenterLeft','CenterRight','FrontRight','Right'],c=S.contacts;
- g.strokeStyle='#39434a';g.lineWidth=2;g.beginPath();g.arc(cx,cy,R,0,7);g.stroke();
- keys.forEach((k,i)=>{const v=s['lightBump'+k+'Signal'],a=Math.PI+i*Math.PI/6+.04,b=a+Math.PI/6-.08,f=Math.min(1,(v||0)/1200);
-  g.lineWidth=5+f*9;g.strokeStyle=v==null?'#222a2f':f>.8?'#e5615a':f>.2?'#f0b45a':'#2f5a42';g.beginPath();g.arc(cx,cy,R+9,a,b);g.stroke();
-  const m=(a+b)/2;g.fillStyle='#8b979f';g.textAlign='center';g.fillText(v??'-',cx+Math.cos(m)*(R+31),cy+Math.sin(m)*(R+24)+4)});
- for(const[n,a]of[['bumpLeft',Math.PI*1.25],['bumpRight',Math.PI*1.75]]){g.lineWidth=6;g.strokeStyle=c.includes(n)?'#e5615a':'#222a2f';g.beginPath();g.arc(cx,cy,R-6,a-.6,a+.6);g.stroke()}
- S.wheels.forEach((v,i)=>{const x=cx+(i?1:-1)*R*.55,l=-v/500*R*.75;g.lineWidth=7;g.strokeStyle='#222a2f';g.beginPath();g.moveTo(x,cy-R*.4);g.lineTo(x,cy+R*.4);g.stroke();g.strokeStyle='#5fd08a';g.beginPath();g.moveTo(x,cy);g.lineTo(x,cy+l);g.stroke();g.fillStyle='#e3e8eb';g.fillText(v,x,cy+R*.62)});
- const bad=c.filter(x=>!x.startsWith('bump'));g.fillStyle=bad.length?'#e5615a':'#8b979f';g.fillText(bad.length?bad.join(', '):'no drop-off',cx,cy+4);g.textAlign='left'}
-function drawSpark(){const[g,W,H]=pen($('sparkc')),d=S.llm.recent||[];if(!d.length)return;const top=Math.max(5,...d),w=(W-50)/50;
- g.fillStyle='#8b979f';g.fillText(top.toFixed(1)+' s',W-38,12);g.fillText('0',W-38,H-4);
- d.forEach((v,i)=>{const h=v/top*(H-8);g.fillStyle=v>5?'#f0b45a':'#5fd08a';g.fillRect(8+(50-d.length+i)*w,H-h-2,Math.max(1,w-2),h)})}
-function render(){const s=S,b=s.battery,x=s.sensors||{};
+function render(){const s=S,b=s.battery;
  put($('title'),s.nickname);
  $('drive').className=s.mode==='drive'?'on':'';$('observe').className=s.mode==='observe'?'on':'';
  const t=s.tally,pct=t.forward?Math.round(100*t.bumps/t.forward):0;
@@ -115,38 +68,35 @@ function render(){const s=S,b=s.battery,x=s.sensors||{};
  if(s.mission)g.append(el('b',s.mission),el('div',s.mission_by?'Mission from '+s.mission_by:'Mission from you','dim'));
  if(p)g.append(el('b','Its own goal: '+p.goal),el('div','Why: '+p.why,'dim'));else if(!s.mission)g.append('Free roam: '+s.free_roam);
  const c=$('chat'),low=c.scrollHeight-c.scrollTop-c.clientHeight<40;list(c,s.chat,m=>{const p=el('p',null,m.mine?'me':'');p.append(el('b',m.name+' '),...m.text.split(/(https?:\/\/\S+)/).map(t=>{if(!/^https?:/.test(t))return t;const a=el('a',t.replace(/^https?:\/\/([^/]+).*?([^/?]*)(\?.*)?$/,'$1/…/$2'));a.href=t;a.target='_blank';a.rel='noreferrer noopener';return a}));return p});if(low)c.scrollTop=c.scrollHeight;
- put($('prompt'),s.ai_text);put($('log'),s.events.slice().reverse().map(e=>{const{ts,kind,...q}=e;return new Date(ts*1000).toLocaleTimeString([],{hour12:false})+' '+kind+' '+(q.text||JSON.stringify(q))}).join('\n'));
- list($('facts'),s.facts,f=>el('li',f));
- const n=(v,u,k=1)=>typeof v==='number'?(v/k).toFixed(k>1?2:0)+' '+u:null;
- pairs($('stats'),{Control:s.permitted?'granted':'waiting',Dock:s.docked?'docked':'off dock',Position:s.map.pose.slice(0,2).join(', ')+' m',Heading:Math.round(((s.map.pose[2]%360)+360)%360)+'°',Voltage:n(x.voltageMv??x.batteryVoltageMv??x.voltage,'V',1000),Current:n(x.currentMa??x.current,'mA'),Odometry:s.odometry,'Ignored sensors':s.stuck_sensors.join(', ')||'none',
-  Lens:s.lens.hfov+'° '+s.lens.model+(s.lens.measured?'':' (guess)'),'Camera height':s.lens.height_cm+' cm, '+s.lens.tilt+'°'+(s.lens.height_measured?'':' (guess)'),Model:s.llm.model,State:s.llm.state,Average:s.llm.average?s.llm.average+' s':null,Tokens:s.llm.tokens_per_second?s.llm.output_tokens+' at '+s.llm.tokens_per_second+'/s':null});
- list($('robots'),s.robots,r=>{const q=el('tr'),a=el('td'),w=el('span',null,'sw');w.style.background=r.colour||'#555';a.append(w,r.name);q.append(a,el('td',r.doing,'dim'),el('td',r.battery==null?'':r.battery+'%'));return q});
- drawSpark();if(N)renderNow()}
+ if(N)renderNow()}
 // Many times a second: what the wheels and the model are doing right now.
 const LOOK={doubt:'Looks most like the goal',goal_in_view:'Goal in the picture',things:'Nearest things',open_floor:'Open floor',plan:'Plan',say:'Says in chat'};
 const word=v=>v===true?'yes':v===false?'no':Array.isArray(v)?v.map(t=>t&&t.label||t&&t.goal||(typeof t==='object'?'':t)).filter(Boolean).join(', '):v&&typeof v==='object'?Object.entries(v).filter(p=>p[1]).map(p=>typeof p[1]==='object'?p[0].replace('_',' ')+': '+(p[1].problem||''):p[0]).join(', ')||'none':String(v??'');
 function lines(c){const s=c.says,out=[];for(const[k,v]of Object.entries(s)){if(k==='bbox_2d')continue;
   if(c.call==='decide'&&k==='act'){const a=['to','what','place','name','text','degrees','cm','seconds'].filter(q=>s[q]!=null&&s[q]!=='').map(q=>s[q]+({degrees:'°',cm:' cm',seconds:' s'}[q]||''));out.push(['Action',v.replace('_',' ')+(a.length?': '+a.join(' '):''),'do'])}
   else if(c.call!=='decide'||LOOK[k])out.push([LOOK[k]||k.replace('_',' '),word(v),''])}return out}
-const ICON={go:'Driving',turn:'Turning',back:'Backing up'};
-function renderNow(){const n=N,d=n.doing,m=n.move,c=n.calls,cur=c[c.length-1],busy=cur&&cur.stage!=='done';
+const ACT={go:'Drive',turn:'Turn',back:'Back up'};
+function renderNow(){const n=N,d=n.doing,m=n.move,last=n.calls[n.calls.length-1],busy=!!last&&last.stage!=='done',about=!last||last.picture||!busy;
+ const c=n.calls.filter(q=>q.picture===about),mine=d&&d.picture===n.shown.id,acting=!busy&&mine&&(m||!d.result),off=/^(Stopped|Connecting|Waiting|Model|Not a|Set the)/.test(n.phase);
  put($('phase'),n.phase+(S&&S.llm.progress!=null?' '+S.llm.progress+'%':'')+(n.problem?' | '+n.problem:''));$('phase').className=n.problem?'bad':'';
- put($('camnote'),n.media+(n.frame_age>1?', picture is '+n.frame_age.toFixed(1)+' s old':''));
- // Wheels
- $('wheels').className=m?'on':'';const from=d?'decided from picture #'+d.picture:'';
- put($('wnow'),m&&d?ICON[m.kind]+' now: '+d.did:d&&!d.result?'Doing now: '+d.did:'Wheels stopped'+(busy?', waiting for the model':''));
- $('bar').firstChild.style.width=m&&m.whole?Math.max(0,Math.min(100,100*(1-m.left/m.whole)))+'%':'0';
- put($('wmore'),m?`${m.left}${m.unit} of ${m.whole}${m.unit} to go, ${from}`:d?(d.result?'Last: '+d.did+' → '+d.result+', ':'')+from:'Nothing decided yet');
- const a=n.aim,key=JSON.stringify(a);if($('aim').dataset.k!==key){$('aim').dataset.k=key;const p=a.map(q=>q.join(',')).join(' '),e=a[a.length-1];$('aim').innerHTML=a.length?`<polyline points="${p}"/>`+(m&&m.kind==='go'?`<path d="M${e[0]} ${e[1]}h.0001" stroke-width="18"/>`:''):''}
- // Model
- $('model').className=busy?'busy':'';const about=!cur||cur.picture;
- put($('mnote'),busy?(about?`Model is thinking about picture #${n.shown.id}, taken ${n.shown.age.toFixed(1)} s ago`:'Model is thinking, not about a picture'):n.shown.id?`Model is done with picture #${n.shown.id}, `+(d&&d.picture===n.shown.id&&(m||!d.result)?'the rover is acting on it':'next picture comes when the rover is ready'):'Model has not seen a picture yet');
+ const stale=n.frame_age==null||n.frame_age>3;put($('camnote'),n.frame_age==null?'off':n.frame_age>1?'picture is '+n.frame_age.toFixed(1)+' s old':'');$('lview').className=stale?'view old':'view';
+ const a=n.aim,key=JSON.stringify(a);if($('aim').dataset.k!==key){$('aim').dataset.k=key;const p=a.map(q=>q.join(',')).join(' '),e=a[a.length-1];$('aim').innerHTML=a.length?`<polyline points="${p}"/>`+(m&&m.kind==='go'?`<path d="M${e[0]} ${e[1]}h.0001" stroke-width="14"/>`:''):''}
+ // One round: picture, look, decide, move.
+ const next=!off&&!busy&&!acting,T=q=>q.toFixed(1)+' s',steps=[];
+ steps.push(['Picture',off?'':next?'taking the next one':'#'+n.shown.id+', '+T(n.shown.age)+' ago',next?'on':n.shown.id&&!off?'ok':'']);
+ const names=c.map(q=>q.call);if(about&&(!names.length||names[0]==='look'))for(const k of['look','decide'])if(!names.includes(k))names.push(k);
+ for(const k of names){const q=c.find(x=>x.call===k);steps.push([k[0].toUpperCase()+k.slice(1),q?T(q.seconds)+(q.stage==='reading'?', reading':q.stage==='writing'?', writing':''):'',q?q.stage==='done'?'ok':'on':''])}
+ if(about&&names.includes('decide'))steps.push([mine&&m?ACT[m.kind]:'Move',acting?(m?m.left+m.unit+' to go':'doing it'):mine&&d.result?'done':'',acting?'on':mine&&d.result?'ok':'']);
+ list($('steps'),steps,([k,t,x])=>{const e=el('div',null,'step '+x);e.append(el('b',k),el('span',t||'\u00a0'));return e});
+ $('model').className=busy||acting?'busy':'';$('pair').className=next||off||!about?'old':'';
+ put($('mnote'),off?n.phase:busy?(about?'Thinking about this picture. The rover stands still.':'Thinking, not about a picture'):acting?'Acting on what it decided from this picture':'Done with this picture');
  if(n.shown.id&&n.shown.id!==wanted){wanted=n.shown.id;$('img').src='/api/seen.jpg?id='+wanted}
  drawMarks(loaded===n.shown.id?n.shown:{marks:[],dot:null});
- list($('steps'),c.map(q=>[q.call,q.stage,q.seconds]),([k,s,t])=>el('span',`${k} ${t.toFixed(1)} s`+(s==='reading'?', reading':s==='writing'?', writing':''),'step '+(s==='done'?'ok':'on')));
- const box=$('says'),low=box.scrollHeight-box.scrollTop-box.clientHeight<30,all=c.flatMap(lines);
- list(box,[...all,busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});if(low)box.scrollTop=box.scrollHeight;
- if(S){S.map.pose=n.pose;S.map.target=n.target;S.contacts=n.contacts;S.wheels=n.wheels;Object.assign(S.sensors,n.lights);drawMap();drawBody()}}
+ const box=$('says').parentNode,low=box.scrollHeight-box.scrollTop-box.clientHeight<30;
+ list($('says'),[...c.flatMap(lines),busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});
+ $('doing').hidden=busy||!mine;if(mine){const r=m?'':d.result;put($('dwhat'),m||!r?'Doing it now':'What came of it');put($('dtext'),m?`${m.left}${m.unit} of ${m.whole}${m.unit} to go`:r);$('dtext').className=/not driven|bumped|failed|stuck|could not|not finished/.test(r)?'bad':'';
+  $('bar').hidden=!m;$('bar').firstChild.style.width=m&&m.whole?Math.max(0,Math.min(100,100*(1-m.left/m.whole)))+'%':'0'}
+ if(low)box.scrollTop=box.scrollHeight}
 $('img').onload=e=>{loaded=+new URL(e.target.src).searchParams.get('id');$('view').style.setProperty('--ar',e.target.naturalWidth/e.target.naturalHeight);if(N)renderNow()};
 let painting=false;async function paint(data){if(painting)return;painting=true;try{const b=await createImageBitmap(new Blob([data],{type:'image/jpeg'})),c=$('lcam');if(c.width!==b.width||c.height!==b.height){c.width=b.width;c.height=b.height;$('lview').style.setProperty('--ar',b.width/b.height)}c.getContext('2d').drawImage(b,0,0);b.close()}catch(e){console.error(e)}painting=false}
 function connect(){const w=new WebSocket(location.href.replace(/^http/,'ws').replace(/[?#].*/,'').replace(/\/$/,'')+'/api/live');w.binaryType='arraybuffer';let rev='';
@@ -156,11 +106,11 @@ function drawMarks({marks,dot}){$('dot').style.display=dot?'block':'none';if(dot
  list($('marks'),marks,([n,b,c])=>{const e=el('div',null,'box '+c);e.style.cssText=`left:${Math.min(b[0],b[2])/10}%;top:${Math.min(b[1],b[3])/10}%;width:${Math.abs(b[2]-b[0])/10}%;height:${Math.abs(b[3]-b[1])/10}%`;e.append(el('span',n));return e})}
 async function tick(){try{const r=await fetch('/api/state');S=await r.json();render()}catch(e){console.error(e)}}
 const F={mrr_url:['MRR server address','text'],nickname:['Nickname','text'],own_name:['It chooses its own name (typing a nickname above turns this off)','checkbox'],speed:['Driving speed, mm/s','number'],speak_aloud:['Also speak chat messages through the rover','checkbox'],chat_missions:['People in chat can give it missions','checkbox'],own_goals:['It chooses its own overall goals when it has no mission','checkbox'],sounds:['It may honk and play tunes','checkbox'],photos:['Post camera pictures in chat (public link, deleted after 3 days)','checkbox'],wheel_base_mm:['Distance between wheels, mm (Roomba 235)','number'],model:['Model','model'],video_mode:['Camera source','video'],admin_token:['Admin session token (leave blank to keep)','password'],ui_password:['Dashboard password (leave blank to keep)','password'],cookie_user_id:['MRR cookie identity (optional)','text']};
-async function settings(){const j=await(await fetch('/api/settings')).json(),f=$('sform');f.replaceChildren(el('h1','Settings'));for(const[k,[t,type]]of Object.entries(F)){const l=el('label');let i;if(type==='model'||type==='video'){i=el('select');for(const[v,n]of Object.entries(type==='model'?j.models:{auto:'Live video, then snapshots',snapshots:'Snapshots only'}))i.add(new Option(n,v));i.value=j.settings[k]}else{i=el('input');i.type=type;if(type==='checkbox'){i.checked=j.settings[k];l.className='check'}else i.value=j.settings[k]??''}i.name=k;type==='checkbox'?l.append(i,t):l.append(t,i);f.append(l)}const b=el('button','Save settings'),q=el('button','Close');q.type='button';q.onclick=()=>$('sbox').close();f.append(b,' ',q)}
+async function settings(){const j=await(await fetch('/api/settings')).json(),f=$('sform');f.replaceChildren(el('h1','Settings'));for(const[k,[t,type]]of Object.entries(F)){const l=el('label');let i;if(type==='model'||type==='video'){i=el('select');for(const[v,n]of Object.entries(type==='model'?j.models:{auto:'Live video, then snapshots',snapshots:'Snapshots only'}))i.add(new Option(n,v));i.value=j.settings[k]}else{i=el('input');i.type=type;if(type==='checkbox'){i.checked=j.settings[k];l.className='check'}else i.value=j.settings[k]??''}i.name=k;type==='checkbox'?l.append(i,t):l.append(t,i);f.append(l)}const b=el('button','Save settings'),q=el('button','Close');q.type='button';q.onclick=()=>$('sbox').close();const w=el('button','Forget all remembered facts');w.type='button';w.onclick=()=>confirm('Delete all remembered facts?')&&act('forget');f.append(b,' ',q,' ',w)}
 $('sform').onsubmit=async e=>{e.preventDefault();const o={};for(const[k,[,t]]of Object.entries(F)){const i=e.target.elements[k];if(t==='password'&&!i.value)continue;o[k]=t==='checkbox'?i.checked:t==='number'?Number(i.value):i.value}const j=await act('settings',{settings:o});if(j.ok)$('sbox').close()};
 $('gear').onclick=async()=>{await settings();$('sbox').showModal()};
 $('mform').onsubmit=e=>{e.preventDefault();act('mission',{text:$('mtext').value.trim()});$('mtext').value=''};
 $('cform').onsubmit=e=>{e.preventDefault();if($('ctext').value.trim())act('chat',{text:$('ctext').value});$('ctext').value=''};
-$('drive').onclick=()=>act('drive');$('observe').onclick=()=>act('observe');$('stop').onclick=()=>act('stop');$('newgoal').onclick=()=>act('new_goal');$('forget').onclick=()=>confirm('Delete all remembered facts?')&&act('forget');
+$('drive').onclick=()=>act('drive');$('observe').onclick=()=>act('observe');$('stop').onclick=()=>act('stop');$('newgoal').onclick=()=>act('new_goal');
 addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sbox').open)act('stop')});tick();setInterval(tick,1000);connect();
 </script></html>

@@ -14,7 +14,7 @@ Open http://localhost:8088, open Settings, enter your MRR server address and sav
 
 - **Mission**: type something like "find the kitchen". Leave it empty and it explores on its own.
 - **Observe only**: it looks and decides, but nothing is sent to the rover.
-- **Stop** (or Escape): stops the wheels and stays stopped, also after a restart.
+- **Stop** (or Escape): stops the wheels, leaves the MRR site and stays away, also after a restart. **Drive** or **Observe only** brings it back.
 
 The model needs about 3.7 GB of free GPU memory. The container is capped at 3 GB of system memory.
 
@@ -42,7 +42,7 @@ The model gets the current camera picture and a short plain-text description of 
 
 `tune` needs the MRR permission "Use MIDI beeper", which is off for normal users. Most extras rest for a few minutes after use.
 
-Small vision models are poor at inventing wheel speeds but good at pointing at what they see, so pointing is the steering wheel. While the rover is still rolling, the next decision is already being made, so on open floor it keeps moving.
+Small vision models are poor at inventing wheel speeds but good at pointing at what they see, so pointing is the steering wheel. It works strictly in turns: stand still, take a picture, look, decide, move. An earlier version already took the next picture near the end of a drive to save time, and then acted on a view that no longer matched.
 
 On a mission every step is two questions to the same model. First, with only the picture: what looks most like the goal, what else could that be, is it really the goal, and where. Then, with that answer and the history: what to do. Asked in one go, it tends to see whatever it was hoping to find, and making it voice a doubt first more than doubled how often the yes or no was right on a small set of real pictures.
 

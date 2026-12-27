@@ -66,6 +66,7 @@ class Odometry:
         self.x = self.y = self.heading = 0.0
         self.travelled = 0.0      # total path length, metres
         self.source = "none"
+        self.moved_at = 0         # when the wheels last turned
         self._enc = None
         self.history = deque(maxlen=200)
 
@@ -79,6 +80,8 @@ class Odometry:
         self.y += dist * math.sin(mid)
         self.heading += turn      # unwrapped on purpose, so turns can be measured
         self.travelled += abs(dist)
+        if abs(dist) > .001 or abs(turn) > .003:
+            self.moved_at = time.monotonic()
         self.history.append((time.monotonic(), self.pose))
 
     def update(self, s):

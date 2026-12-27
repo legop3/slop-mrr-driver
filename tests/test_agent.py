@@ -136,7 +136,7 @@ def answers(agent, monkeypatch, **reply):
     async def see(*_):
         return json.dumps(reply)
 
-    async def settle():
+    async def settle(*_):
         pass
     monkeypatch.setattr(agent.llm, "see", see)
     monkeypatch.setattr(agent, "_settle", settle)
@@ -184,11 +184,6 @@ def test_extras_are_only_offered_when_they_make_sense(agent):
     agent.store.save({"mission_goal": "Shine your laser at the wall"})
     assert "laser" in did(agent)
     assert "push" not in did(agent, "push: ball")
-
-
-def test_does_not_turn_back_to_a_spot_it_rolled_past(agent):
-    agent.odo.x = 1
-    assert agent._passed((.7, 0)) and not agent._passed((1.4, 0)) and not agent._passed((-3, 0))
 
 
 def ask(agent, monkeypatch, text, kind="mission", mission="Find the fish", name="Ann"):
@@ -372,7 +367,7 @@ def script(agent, monkeypatch, *replies):
         said.append(text)
         agent.last_said = time.monotonic()
 
-    async def settle():
+    async def settle(*_):
         pass
     monkeypatch.setattr(agent.llm, "see", see)
     monkeypatch.setattr(agent, "_say", say)
@@ -529,6 +524,53 @@ def test_the_live_picture_shows_where_it_is_going(agent):
     assert abs(now["aim"][-1][0] - .5) < .01 and .5 < now["aim"][-1][1] < now["aim"][0][1] and now["move"]["left"] == 2
     agent.pilot.start(Move("turn", heading=.5))
     assert agent.now()["aim"][0][0] < .4                                     # left
+
+
+def test_the_next_picture_waits_until_it_stands_still(agent):
+    async def go():
+        agent.mrr.set_frame(picture())
+        agent.pilot.start(Move("go", target=(2, 0)))
+        waiting = asyncio.create_task(agent._settle())
+        await asyncio.sleep(.1)
+        agent.pilot._finish("done", True)
+        for _ in range(4):                                                   # still rolling out
+            await asyncio.sleep(.05)
+            agent.odo.move(.01, 0)
+            agent.mrr.set_frame(picture())
+        rolled, seq = agent.odo.moved_at, agent.mrr.frame_seq
+        await asyncio.sleep(.3)
+        assert not waiting.done()                                            # no picture of the new place yet
+        agent.mrr.set_frame(picture())
+        await asyncio.wait_for(waiting, 1)
+        assert agent.mrr.frame_seq == seq + 1 and agent.mrr.frame_at > rolled + .15
+    asyncio.run(go())
+
+
+def test_stopping_leaves_the_site(agent, monkeypatch):
+    left = []
+
+    async def disconnect():
+        left.append(1)
+        monkeypatch.setattr(type(agent.mrr), "connected", False)
+
+    async def connect():
+        left.append("back")
+        monkeypatch.setattr(type(agent.mrr), "connected", True)
+    monkeypatch.setattr(type(agent.mrr), "connected", True)
+    monkeypatch.setattr(agent.mrr, "disconnect", disconnect)
+    monkeypatch.setattr(agent.mrr, "connect", connect)
+    monkeypatch.setattr(type(agent.llm), "ready", True)
+    agent.store.save({"mrr_url": "https://rover.example", "run_mode": "paused"})
+
+    async def go():
+        task = asyncio.create_task(agent._connection())
+        await asyncio.sleep(1.2)
+        assert left == [1] and agent._why_waiting() == "Stopped, not on MRR"
+        agent.store.save({"run_mode": "drive"})
+        await asyncio.sleep(.7)
+        assert left == [1, "back"]
+        task.cancel()
+    asyncio.run(go())
 
 
 def test_half_written_answers():
