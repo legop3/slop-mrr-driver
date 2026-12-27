@@ -892,3 +892,30 @@ def test_a_person_can_choose_the_rover(agent, monkeypatch):
     assert "restricted mode" in choose("WALL-E") and "own identity key" in m.closed()
     m.session["role"] = "admin"
     assert m.closed() == ""
+
+
+def test_a_large_message_does_not_break_the_connection(tmp_path):
+    import socketio
+
+    from slopdriver.mrr import MRR
+    server = socketio.AsyncServer(async_mode="aiohttp", max_http_buffer_size=1 << 26)
+
+    @server.event
+    async def connect(sid, environ, auth):
+        await server.emit("kinect:pointCloudFrame", ({}, bytes(5 << 20)), to=sid)
+
+    @server.on("nickname:set")
+    async def nickname(sid, data):
+        return {"success": True, "nickname": data["nickname"]}
+
+    async def go():
+        app = web.Application()
+        server.attach(app)
+        async with TestServer(app) as s:
+            store = Store(tmp_path / "x.sqlite")
+            m = MRR({**store.settings, "mrr_url": str(s.make_url("/")).rstrip("/")}, store.identity, None, lambda *a, **k: None)
+            await m.connect()
+            await asyncio.sleep(.3)
+            assert m.connected and (await m.rename("Scoop")) == "Scoop"
+            await m.disconnect()
+    asyncio.run(go())

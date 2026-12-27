@@ -32,7 +32,8 @@ def _shrink_bytes(data):
 class MRR:
     def __init__(self, settings, identity, http, event):
         self.settings, self.identity, self.http, self.event = settings, identity, http, event
-        self.sio = socketio.AsyncClient(reconnection=False, request_timeout=8)
+        # MRR greets with a 5 MB picture in depth from its Kinect, and by default the connection breaks on anything over 4 MB.
+        self.sio = socketio.AsyncClient(reconnection=False, request_timeout=8, websocket_extra_options={"max_msg_size": 64 << 20})
         self.on_sensors = self.on_assignment = lambda *a: None
         self.on_permission_lost = self.rec = None
         self.rover, self.chat_seq = None, 0
