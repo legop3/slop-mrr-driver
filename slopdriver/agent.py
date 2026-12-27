@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageStat
 
 from . import brain, photos
 from .geometry import Lens, footprint, floor_scores, lens_scores, own_body, settled, upright_edges
-from .llm import LLM
+from .llm import LLM, partial
 from .mrr import MRR
 from .pilot import Move, Pilot
 from .recorder import Recorder
@@ -26,6 +26,8 @@ from .world import LIGHTS, Contacts, Odometry, Place, colour_name
 log = logging.getLogger("agent")
 PUSH = .5                    # metres to shove something
 CLEAR = .25                  # metres from the middle of the rover to a thing it stops for
+CALLS = {brain.EYES: "look", brain.SYSTEM: "decide", brain.LOOK_UP: "look up", brain.GOAL_SYSTEM: "think up goals", brain.CHOOSE_SYSTEM: "choose a goal",
+         brain.NAMING: "choose a name", brain.CHAT_SYSTEM: "chat", brain.REQUEST: "read a chat message"}
 CAMERA_AHEAD = .14          # metres from the middle of the rover to its camera
 COMMON = set("find near next stop drive beside with that this then from your look goto where there back into over what please until them they have right left".split())
 
@@ -48,7 +50,8 @@ class Agent:
         self.history = deque(maxlen=10)
         self.effort = Counter()               # since the mission began: actions, and what got in the way
         self.decision, self.decisions, self.ai_text = None, 0, ""
-        self.shown, self.pictures = {"id": 0, "marks": [], "dot": None}, deque(maxlen=5)
+        self.shown, self.pictures = {"id": 0, "taken": 0, "marks": [], "dot": None}, deque(maxlen=5)
+        self.doing = None                     # the action being carried out, or the last one, and the picture it came from
         self.lens = Lens()
         self.lens_turns = deque(maxlen=12)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
@@ -710,18 +713,20 @@ class Agent:
     async def _decide(self):
         epoch, actions = self.epoch, self.actions()
         self._heard()
-        jpeg = self.mrr.frame
+        jpeg, taken = self.mrr.frame, self.mrr.frame_at
         # The picture is slightly old; use the pose from when it was taken, so a
         # target picked while rolling still lands on the right spot.
-        pose = self.odo.at(self.mrr.frame_at - .15)
+        pose = self.odo.at(taken - .15)
         pictures = [("", await asyncio.to_thread(resize, jpeg, 960, self.body))]
         rolling, began, seen = self.pilot.move, time.monotonic(), None
         self.phase = "Driving and thinking" if rolling else "Thinking"
+        self._show(pictures[0][1], taken)
         if not self.mrr.docked():
             mission = self.cfg["mission_goal"]
             seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(mission, self._robots_in_mission()), pictures, brain.eyes_schema(mission), 330, .1))
             if epoch != self.epoch:
                 return
+            self._mark(seen)
             actions = self.actions()            # it may have hit something meanwhile
             spot = self.place.landmarks.get(brain.GOAL)
             if spot and seen.get("goal_in_view") is False and math.dist(spot[:2], pose[:2]) < 1:
@@ -748,7 +753,7 @@ class Agent:
         self._note_things(d, pose)
         self.decision, self.decisions = {**d, "did": brain.describe_action(d), "options": actions, "seconds": round(took, 1)}, self.decisions + 1
         self.ai_text = text
-        self._show(pictures[0][1], d)
+        self._mark(seen, d)
         self.chat_read = self.chat_seen
         if self.cfg["run_mode"] == "observe":
             self._record(d, "not carried out: observe mode", pose)
@@ -760,22 +765,34 @@ class Agent:
             # It hit something while the model was thinking. The answer was
             # based on a picture from before that, so throw it away and look again.
             return
+        self.doing = {"did": brain.describe_action(d), "plan": d["plan"], "picture": self.shown["id"], "at": time.monotonic(), "result": ""}
         await self._act(d, pose)
 
-    def _show(self, jpeg, d=None):
-        """For the dashboard: a picture together with what the model marked in that very picture."""
-        d = d or {}
-        marks = [[name, box, ""] for name, box in d.get("boxes") or []]
-        if d.get("bbox_2d"):
-            marks.append([d.get("to") or "target", d["bbox_2d"], "goal"])
-        self.shown = {"id": self.shown["id"] + 1, "marks": marks,
-                      "dot": [d["x"], d["y"]] if d.get("act") in ("go", "approach", "push") else None}
+    def _show(self, jpeg, taken=None):
+        """For the dashboard: the picture the model is looking at from now on."""
+        self.llm.calls.clear()
+        self.shown = {"id": self.shown["id"] + 1, "taken": taken or time.monotonic(), "marks": [], "dot": None}
         self.pictures.append((self.shown["id"], jpeg))
+
+    def _mark(self, seen, d=None):
+        """What the model marked in the picture it was shown last."""
+        self.shown["marks"] = self._marks(seen or {}, d)
+        if d and d["act"] in ("go", "approach", "push"):
+            self.shown["dot"] = [d["x"], d["y"]]
+
+    @staticmethod
+    def _marks(seen, d=None):
+        whole = [t for t in seen.get("things") or () if len(t.get("bbox_2d") or ()) == 4]       # it may still be writing
+        marks = [[name, box, ""] for name, box in brain.boxes(whole)]
+        goal = (d or {}).get("bbox_2d") or seen.get("bbox_2d") or ()
+        return marks + ([[(d or {}).get("to") or "the goal", goal, "goal"]] if len(goal) == 4 else [])
 
     def _record(self, d, result, pose=None):
         pose = pose or self.odo.pose
         entry = {"did": brain.describe_action(d), "result": result, "plan": d["plan"], "pose": (pose[0], pose[1])}
         self.history.append(entry)
+        if self.doing and self.doing["did"] == entry["did"]:
+            self.doing["result"] = result
         self.effort["did " + d["act"]] += 1
         self.effort["total"] += 1
         blocker = re.match(r"not driven: (.+?) is in the way", result)
@@ -811,6 +828,8 @@ class Agent:
         entry = self._record(d, "still moving", self.odo.pose)
         self.phase = {"go": "Driving", "turn": "Turning", "back": "Backing up"}[move.kind]
 
+        doing = self.doing
+
         async def finish():
             await move.done.wait()
             entry["result"] = self._outcome(move)
@@ -819,6 +838,8 @@ class Agent:
             if move.kind == "go":
                 self.tally["forward"] += 1
                 self.tally["bumps"] += "bumped" in entry["result"]
+            if doing:
+                doing["result"] = entry["result"]
             self.event("result", did=entry["did"], result=entry["result"])
         task = asyncio.create_task(finish())
         while not move.done.is_set():
@@ -1014,8 +1035,9 @@ class Agent:
                 await self._tilt(up=True)
                 picture = self.mrr.frame
                 await self._tilt()
+                picture = await asyncio.to_thread(resize, picture, 960)
                 self._show(picture)
-                saw = json.loads(await self.llm.see(brain.LOOK_UP, brain.LOOK_UP_ASK, [("", await asyncio.to_thread(resize, picture, 960))],
+                saw = json.loads(await self.llm.see(brain.LOOK_UP, brain.LOOK_UP_ASK, [("", picture)],
                                                     brain.LOOK_UP_SCHEMA, 90, .2))["saw"]
                 self.sights.append(saw)
                 result = "up there: " + saw
@@ -1080,7 +1102,8 @@ class Agent:
         if self.mrr.docked():
             return ""
         await self._settle()
-        picture = await asyncio.to_thread(resize, self.mrr.frame, 960, self.body)
+        taken, picture = self.mrr.frame_at, await asyncio.to_thread(resize, self.mrr.frame, 960, self.body)
+        self._show(picture, taken)
         d = json.loads(await self.llm.see(brain.EYES, brain.check(self.cfg["mission_goal"], list(self.hints), self._robots_in_mission()),
                                           [("", picture)], brain.CHECK_SCHEMA, 80, .1))
         if not d["is_goal"]:
@@ -1167,6 +1190,53 @@ class Agent:
             self.event("camera", text=f"Measured camera: {found[0]} cm above the floor, tilted {found[1]} degrees")
 
     # ---- dashboard ---------------------------------------------------------
+    def now(self):
+        """What changes many times a second: the question it is answering, the move it is making, the sensors."""
+        m, t, move, shown = self.mrr, time.monotonic(), self.pilot.move, self.shown
+        calls = [{"call": CALLS.get(c["system"], "think"), "picture": bool(c["pictures"]), "seconds": round((c["ended"] or t) - c["began"], 1),
+                  "stage": "done" if c["ended"] else "writing" if c["text"] else "reading", "says": partial(c["text"])} for c in list(self.llm.calls)]
+        marks = shown["marks"]
+        if not marks and calls and calls[-1]["call"] == "look":
+            marks = self._marks(calls[-1]["says"])
+        doing = self.doing and {**self.doing, "at": round(t - self.doing["at"], 1)}
+        x, y, h = self.odo.pose
+        return {
+            "phase": self.phase, "problem": self.problem, "rev": [self.decisions, self.events[-1]["ts"] if self.events else 0, m.chat_seq],
+            "shown": {"id": shown["id"], "age": round(t - shown["taken"], 1), "marks": marks, "dot": shown["dot"]}, "calls": calls,
+            "doing": doing, "move": self._progress(move), "aim": self._aim(move), "wheels": self.pilot.wheels,
+            "media": m.media, "frame_age": round(t - m.frame_at, 1) if m.frame else None,
+            "pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "target": move.target if move and move.kind == "go" else None,
+            "contacts": sorted(self.contacts.active), "lights": {k: v for k, v in m.sensors.items() if k.startswith("lightBump")},
+        }
+
+    def _progress(self, move):
+        """How far along the current move is: {"left", "whole", "unit"}."""
+        if not move:
+            return None
+        (x, y, h), start = self.odo.pose, move.start
+        if move.kind == "turn":
+            return {"kind": "turn", "left": round(abs(math.degrees(move.heading - h))), "whole": round(abs(math.degrees(move.heading - start[2]))), "unit": "°"}
+        if move.kind == "back":
+            return {"kind": "back", "left": round(100 * max(0, move.distance - math.dist((x, y), start[:2]))), "whole": round(100 * move.distance), "unit": " cm"}
+        return {"kind": "go", "left": round(math.dist((x, y), move.target), 1), "whole": round(move.planned, 1), "unit": " m"}
+
+    def _aim(self, move):
+        """Where the current move leads, as points (0..1) in the live picture: along the floor, or upright for a turn."""
+        if not move or move.kind == "back" or not self.mrr.frame:
+            return []
+        x, y, h = self.odo.at(self.mrr.frame_at - .15)
+        if move.kind == "turn":
+            a = move.heading - h
+            if abs(a) > math.radians(min(85, self.lens.hfov / 2)):
+                return []
+            spots = [(-math.sin(a), up, math.cos(a)) for up in (.25, 0, -.25)]
+        else:
+            dx, dy = move.target[0] - x, move.target[1] - y
+            ahead, left = dx * math.cos(h) + dy * math.sin(h), dy * math.cos(h) - dx * math.sin(h)
+            spots = [(-left * i / 12, -self.lens.height, ahead * i / 12 - CAMERA_AHEAD) for i in range(1, 13)]
+        points = [self.lens.pixels(*s, self._aspect()) for s in spots if s[2] > .02]
+        return [(round(float(u), 3), round(float(v), 3)) for u, v in points]
+
     def status(self):
         m, c = self.mrr, self.cfg
         x, y, h = self.odo.pose
@@ -1178,7 +1248,7 @@ class Agent:
             "rover": m.info.get("name") or m.rover, "rovers": [{"id": r.get("id"), "name": r.get("name")} for r in m.roster],
             "permitted": m.permitted(), "docked": m.docked() if m.rover else None, "battery": m.battery() if m.rover else None,
             "media": m.media, "frame_seq": m.frame_seq, "frame_age": round(time.monotonic() - m.frame_at, 1) if m.frame else None,
-            "shown": self.shown, "decision": self.decision, "decisions": self.decisions, "history": [{k: v for k, v in e.items() if k != "pose"} for e in self.history],
+            "decision": self.decision, "decisions": self.decisions, "history": [{k: v for k, v in e.items() if k != "pose"} for e in self.history],
             "ai_text": self.ai_text, "wheels": self.pilot.wheels,
             "contacts": sorted(self.contacts.active), "stuck_sensors": sorted(self.contacts.stuck),
             "map": {"pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "trail": self.place.trail[-600:], "target": target,

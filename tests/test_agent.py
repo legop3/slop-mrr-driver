@@ -4,11 +4,18 @@ import json
 import re
 import time
 
+import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
+from slopdriver import brain
 from slopdriver.agent import Agent, resize
+from slopdriver.llm import LLM, partial
+from slopdriver.pilot import Move
 from slopdriver.store import Store
+from slopdriver.web import make_app
 
 
 def picture(w=640, h=360):
@@ -497,11 +504,83 @@ def test_same_camera_same_lens(agent):
 
 
 def test_marks_belong_to_the_picture_they_are_shown_on(agent):
-    agent._show(b"one", {"act": "go", "x": 500, "y": 600, "boxes": [("couch", [1, 2, 3, 4])]})
+    agent._show(b"one")
+    agent._mark({"things": [{"label": "couch", "bbox_2d": [1, 2, 3, 4]}]}, {"act": "go", "x": 500, "y": 600})
     first = agent.shown
     agent._show(b"ceiling")
     assert dict(agent.pictures)[first["id"]] == b"one" and first["marks"] == [["couch", [1, 2, 3, 4], ""]] and first["dot"] == [500, 600]
     assert agent.shown["id"] == first["id"] + 1 and not agent.shown["marks"] and agent.shown["dot"] is None
+
+
+def test_boxes_show_up_while_it_is_still_writing(agent):
+    agent._show(b"one")
+    agent.llm.calls.append({"system": brain.EYES, "pictures": 1, "began": time.monotonic(), "ended": None,
+                            "text": '{"things":[{"label":"red couch","bbox_2d":[10,20,30,40]},{"label":"shoe","bbox_2d":[50,6'})
+    now = json.loads(json.dumps(agent.now()))
+    assert now["shown"]["marks"] == [["red couch", [10, 20, 30, 40], ""]]
+    assert now["calls"][0]["call"] == "look" and now["calls"][0]["stage"] == "writing"
+
+
+def test_the_live_picture_shows_where_it_is_going(agent):
+    assert agent.now()["aim"] == [] and agent.now()["move"] is None
+    agent.mrr.set_frame(picture())
+    agent.pilot.start(Move("go", target=(2, 0)))
+    now = json.loads(json.dumps(agent.now()))
+    assert abs(now["aim"][-1][0] - .5) < .01 and .5 < now["aim"][-1][1] < now["aim"][0][1] and now["move"]["left"] == 2
+    agent.pilot.start(Move("turn", heading=.5))
+    assert agent.now()["aim"][0][0] < .4                                     # left
+
+
+def test_half_written_answers():
+    whole = '{"plan":"go \\"left\\"","act":"go","x":512,"ok":true,"box":[1,22,{"a":"b, c"}]}'
+    for i in range(len(whole) + 1):
+        d = partial(whole[:i])
+        assert set(d) <= {"plan", "act", "x", "ok", "box"} and d.get("x", 512) == 512 and d.get("box", [1])[:1] in ([], [1])
+    assert partial(whole) == json.loads(whole) and partial('{"plan":"tur') == {"plan": "tur"} and partial('{"x":51') == {}
+
+
+async def _stream(tmp_path, *chunks):
+    async def reply(request):
+        assert (await request.json())["stream"] is True
+        r = web.StreamResponse()
+        await r.prepare(request)
+        for c in chunks:
+            await r.write(b"data: " + (c if isinstance(c, bytes) else json.dumps(c).encode()) + b"\n\n")
+        return r
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", reply)
+    async with TestServer(app) as server, aiohttp.ClientSession() as http:
+        llm = LLM(tmp_path, "qwen3.5-4b")
+        llm.http, llm.url = http, str(server.make_url("")).rstrip("/")
+        return await llm.see("s", "t", [], {"type": "object", "properties": {}}), llm
+
+
+def _piece(text="", finish=None):
+    return {"choices": [{"delta": {"content": text}, "finish_reason": finish}]}
+
+
+def test_answers_are_streamed(tmp_path):
+    end = {"choices": [], "usage": {"prompt_tokens": 7}, "timings": {"predicted_n": 2, "predicted_per_second": 40}}
+    text, llm = asyncio.run(_stream(tmp_path, _piece('{"a":'), _piece("1}"), _piece(finish="stop"), end, b"[DONE]"))
+    assert text == '{"a":1}' and llm.last["prompt_tokens"] == 7 and llm.calls[-1]["text"] == text and llm.calls[-1]["ended"]
+    with pytest.raises(ValueError):
+        asyncio.run(_stream(tmp_path, _piece('{"a":'), _piece(finish="length")))
+    with pytest.raises(RuntimeError):
+        asyncio.run(_stream(tmp_path, _piece('{"a":')))
+
+
+def test_the_page_gets_pictures_and_doings_pushed(agent):
+    async def go():
+        agent.mrr.set_frame(picture())
+        async with TestClient(TestServer(make_app(agent))) as client:
+            async with client.ws_connect("/api/live") as ws:
+                assert "calls" in json.loads((await ws.receive()).data) and (await ws.receive()).data == agent.mrr.frame
+            with pytest.raises(aiohttp.WSServerHandshakeError):
+                await client.ws_connect("/api/live", origin="https://elsewhere.example")
+            open_one = await client.ws_connect("/api/live")
+            began = time.monotonic()
+        assert time.monotonic() - began < 3 and open_one is not None        # an open page does not hold up a restart
+    asyncio.run(go())
 
 
 def test_it_knows_how_long_it_has_been_at_it(agent):

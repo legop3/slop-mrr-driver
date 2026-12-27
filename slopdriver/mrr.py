@@ -371,7 +371,7 @@ class MRR:
             last = 0
             while True:
                 frame = await track.recv()
-                if time.monotonic() - last < .12:
+                if time.monotonic() - last < .06:
                     continue
                 last = time.monotonic()
                 jpeg = await asyncio.to_thread(lambda: shrink(frame.to_image()))

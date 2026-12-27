@@ -50,7 +50,7 @@ def test_failed_calls_are_recorded_too(tmp_path, monkeypatch):
     llm = LLM(tmp_path, "qwen3.5-4b")
     llm.rec = Recorder(tmp_path / "recordings")
 
-    async def ask(*_):
+    async def ask(*_, **__):
         raise ValueError("Answer was cut off")
     monkeypatch.setattr(llm, "ask", ask)
     try:

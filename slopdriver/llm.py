@@ -6,7 +6,9 @@ import json
 import logging
 import os
 import pathlib
+import re
 import time
+from collections import deque
 
 import aiohttp
 
@@ -24,6 +26,32 @@ MODELS = {
 }
 
 
+def partial(text):
+    """What a JSON object says so far, while it is still being written."""
+    closing, inside, escaped = [], False, False
+    for c in text:
+        if inside:
+            inside, escaped = escaped or c != '"', not escaped and c == "\\"
+        elif c == '"':
+            inside = True
+        elif c in "{[":
+            closing.append("}" if c == "{" else "]")
+        elif c in "}]" and closing:
+            closing.pop()
+    if inside:
+        text = (text[:-1] if escaped else text) + '"'
+    end = "".join(reversed(closing))
+    # Drop what can't be read yet: half a number or word, then the comma or the name before it.
+    for cut in ("", r"[\w.+-]+$", r"[,:]?\s*$", r'"(?:[^"\\]|\\.)*"\s*$', r",\s*$"):
+        text = re.sub(cut, "", text) if cut else text
+        if not cut and closing and re.search(r"\d$", text):
+            continue
+        with contextlib.suppress(ValueError):
+            d = json.loads(text + end)
+            return d if isinstance(d, dict) else {}
+    return {}
+
+
 class LLM:
     def __init__(self, data_dir, model):
         self.dir = pathlib.Path(os.getenv("MODEL_DIR", pathlib.Path(data_dir) / "models"))
@@ -34,6 +62,7 @@ class LLM:
         self.state, self.detail, self.progress = "starting", "", None
         self.proc = self.http = self.rec = None
         self.last = {}
+        self.calls = deque(maxlen=4)        # the latest questions and what it has written so far, for the dashboard
         self._restart = asyncio.Event()
 
     @property
@@ -148,25 +177,39 @@ class LLM:
             if not self.external:
                 await self.close()
 
-    async def ask(self, messages, schema, max_tokens, temperature=.3, timeout=30):
+    async def ask(self, messages, schema, max_tokens, temperature=.3, timeout=30, call=None):
         body = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature, "cache_prompt": True,
+                "stream": True, "stream_options": {"include_usage": True},
                 "chat_template_kwargs": {"enable_thinking": False}}
         if schema:
             body["grammar"] = to_grammar(schema)
-        began = time.monotonic()
+        began, text, finish, t, usage = time.monotonic(), "", None, {}, {}
         async with self.http.post(self.url + "/v1/chat/completions", json=body,
                                   timeout=aiohttp.ClientTimeout(total=timeout)) as r:
             if r.status != 200:
                 raise RuntimeError(f"Model error {r.status}: {(await r.text())[:200]}")
-            data = await r.json()
+            async for line in r.content:
+                if not line.startswith(b"data: {"):
+                    if line.startswith(b"error:"):
+                        raise RuntimeError("Model error: " + line.decode()[6:206].strip())
+                    continue
+                data = json.loads(line[6:])
+                if data.get("error"):
+                    raise RuntimeError(f"Model error: {str(data['error'])[:200]}")
+                t, usage = data.get("timings") or t, data.get("usage") or usage
+                for choice in data.get("choices") or ():
+                    text += (choice.get("delta") or {}).get("content") or ""
+                    finish = choice.get("finish_reason") or finish
+                if call is not None:
+                    call["text"] = text
+        if not finish:
+            raise RuntimeError("Model stopped in the middle of an answer")
         took = time.monotonic() - began
-        t = data.get("timings") or {}
-        self.last = {"seconds": round(took, 2), "prompt_tokens": data.get("usage", {}).get("prompt_tokens"),
+        self.last = {"seconds": round(took, 2), "prompt_tokens": usage.get("prompt_tokens"),
                      "output_tokens": t.get("predicted_n"), "tokens_per_second": round(t.get("predicted_per_second") or 0)}
-        choice = data["choices"][0]
-        if choice.get("finish_reason") == "length" and schema:
+        if finish == "length" and schema:
             raise ValueError("Answer was cut off")
-        return choice["message"]["content"]
+        return text
 
     async def see(self, system, text, pictures, schema, max_tokens=230, temperature=.3):
         """pictures: [(caption, jpeg)]. Each caption sits right before its picture."""
@@ -179,14 +222,17 @@ class LLM:
         content.append({"type": "text", "text": text})
         answer = error = None
         began = time.monotonic()
+        call = {"system": system, "pictures": len(pictures), "began": began, "ended": None, "text": ""}
+        self.calls.append(call)
         try:
             answer = await self.ask([{"role": "system", "content": system}, {"role": "user", "content": content}],
-                                    schema, max_tokens, temperature)
+                                    schema, max_tokens, temperature, call=call)
             return answer
         except BaseException as e:
             error = repr(e)
             raise
         finally:
+            call["ended"] = time.monotonic()
             if self.rec:
                 self.rec.call(system, text, pictures, answer, error, seconds=round(time.monotonic() - began, 2), temperature=temperature,
                               may_answer=schema, tokens=self.last if answer is not None else None)

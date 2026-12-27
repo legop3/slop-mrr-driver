@@ -1,5 +1,7 @@
 """Local dashboard and its small JSON API."""
+import asyncio
 import hmac
+import json
 import pathlib
 from urllib.parse import urlsplit
 
@@ -45,18 +47,49 @@ async def settings(request):
     return web.json_response({"settings": a.store.public(), "models": {k: v["label"] for k, v in MODELS.items()}})
 
 
-def picture(name):
-    async def handler(request):
-        a = request.app["agent"]
-        if name == "live":
-            data = a.mrr.frame
-        else:       # by number, so that the page never gets a newer picture than the marks it has
-            kept = dict(a.pictures)
-            data = kept.get(int(request.query.get("id", "0")) if request.query.get("id", "0").isdecimal() else 0, a.pictures[-1][1] if kept else None)
-        if data is None:
-            raise web.HTTPNotFound()
-        return web.Response(body=data, content_type="image/jpeg")
-    return handler
+async def seen(request):
+    """By number, so that the page never gets another picture than the marks it has."""
+    data = dict(request.app["agent"].pictures).get(int(request.query["id"]) if request.query.get("id", "").isdecimal() else 0)
+    if data is None:
+        raise web.HTTPNotFound()
+    return web.Response(body=data, content_type="image/jpeg")
+
+
+async def live(request):
+    """Pushes every camera picture (binary) and what the driver is doing (text) as it happens."""
+    origin = request.headers.get("Origin")
+    if origin and urlsplit(origin).netloc != request.host:
+        raise web.HTTPForbidden()
+    a, ws = request.app["agent"], web.WebSocketResponse(heartbeat=10)
+    await ws.prepare(request)
+    request.app["viewers"].add(ws)
+
+    async def push():
+        # A slow viewer holds up the next send, so it skips pictures instead of falling behind.
+        seq, before = -1, ""
+        while True:
+            now = json.dumps(a.now(), default=str)
+            if now != before:
+                before = now
+                await ws.send_str(now)
+            if a.mrr.frame and a.mrr.frame_seq != seq:
+                seq = a.mrr.frame_seq
+                await ws.send_bytes(a.mrr.frame)
+            await asyncio.sleep(.04)
+    pushing = asyncio.create_task(push())
+    try:
+        async for _ in ws:
+            pass
+    finally:
+        pushing.cancel()
+        await asyncio.gather(pushing, return_exceptions=True)
+        request.app["viewers"].discard(ws)
+    return ws
+
+
+async def goodbye(app):
+    for ws in list(app["viewers"]):
+        await ws.close()
 
 
 async def action(request):
@@ -99,9 +132,10 @@ async def action(request):
 
 def make_app(agent):
     app = web.Application(middlewares=[guard], client_max_size=65536)
-    app["agent"] = agent
+    app["agent"], app["viewers"] = agent, set()
+    app.on_shutdown.append(goodbye)
     app.add_routes([web.get("/", page), web.get("/api/state", state), web.get("/api/settings", settings),
-                    web.get("/api/live.jpg", picture("live")), web.get("/api/seen.jpg", picture("seen")),
+                    web.get("/api/live", live), web.get("/api/seen.jpg", seen),
                     web.post("/api/action", action), web.get("/health", health)])
     return app
 

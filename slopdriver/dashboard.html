@@ -8,17 +8,24 @@ button.on{border-color:var(--go);color:var(--go)}#stop{background:var(--stop);bo
 header{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--head);border-bottom:1px solid var(--line);flex-wrap:wrap}
 h1{font-size:14px;margin:0;white-space:nowrap}#phase{flex:1;min-width:180px;color:var(--go);font-family:var(--mono)}#phase.bad{color:var(--warn)}
 #tiles{display:flex;gap:16px;font-family:var(--mono);font-variant-numeric:tabular-nums;margin-right:8px;flex-wrap:wrap}#tiles div{white-space:nowrap}#tiles span{color:var(--dim);margin-right:5px}
-main{flex:1;min-height:0;display:grid;gap:6px;padding:6px;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr)}
+main{flex:1;min-height:0;display:grid;gap:6px;padding:6px;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr)}
 .col{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
 section{background:var(--card);border:1px solid var(--line);border-radius:5px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
 h2{font-size:11px;font-weight:600;color:var(--dim);margin:0;padding:4px 9px;background:var(--head);border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;min-height:27px}
 h2 .sp{flex:1}h2 button{padding:1px 8px;font-size:11px}
 .body{padding:8px 9px;overflow:auto;min-height:0;flex:1;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#3a444b transparent}
-#camwrap{flex:1;min-height:0;container-type:size;display:grid;place-items:center;background:#000}
-#view{position:relative;--ar:1.3333;aspect-ratio:var(--ar);width:min(100cqw,calc(100cqh*var(--ar)))}#view img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.cam{flex:1;min-height:0;min-width:0;container-type:size;display:grid;place-items:center;background:#000}
+.view{position:relative;--ar:1.3333;aspect-ratio:var(--ar);width:min(100cqw,calc(100cqh*var(--ar)))}.view>img,.view>canvas,.view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+#aim{fill:none;stroke:var(--go);stroke-width:4;stroke-linecap:round;overflow:visible}#aim *{vector-effect:non-scaling-stroke}
+#wheels,#think{border-top:1px solid var(--line);padding:7px 10px}#wheels.on{background:#13251a}
+.big{font-size:17px;font-weight:650;line-height:1.25}#wheels.on .big,.say .do{color:var(--go)}
+#bar{height:6px;background:#222a2f;border-radius:3px;margin:6px 0 4px;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--go)}
+#model.busy{border-color:var(--info)}#pair{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+#steps{display:flex;gap:6px;flex-wrap:wrap;padding:7px 9px 0}.step{border:1px solid var(--line);border-radius:4px;padding:1px 8px;color:var(--dim);font-family:var(--mono);font-size:12px}.step.on{border-color:var(--info);color:var(--info)}.step.ok{color:var(--go)}
+.side{display:flex;flex-direction:column;min-height:0}.say p{margin:0 0 7px}.say small{display:block;color:var(--dim);font-size:11px}.say .do{font-size:17px;font-weight:650}
+.caret::after{content:"";display:inline-block;width:7px;height:13px;margin-left:3px;background:var(--info);vertical-align:-2px;animation:b 1s steps(2) infinite}@keyframes b{50%{opacity:0}}@media(prefers-reduced-motion:reduce){.caret::after{animation:none}}
 #dot{position:absolute;width:26px;height:26px;margin:-13px;border:3px solid var(--go);border-radius:50%;box-shadow:0 0 0 2px #000a;display:none}
 .box{position:absolute;border:2px solid var(--warn);border-radius:2px;pointer-events:none}.box.goal{border-color:var(--info)}.box span{position:absolute;left:0;top:0;background:#000c;color:#fff;font-size:11px;line-height:1.35;padding:0 4px;white-space:nowrap}
-#act{font-size:18px;font-weight:650;color:var(--go);line-height:1.25}#plan{font-size:15px;margin:3px 0 8px}
 dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 12px;margin:0}dt{color:var(--dim);white-space:nowrap}dd{margin:0;overflow-wrap:anywhere}
 .num dd,pre,time{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12px}
 .num{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr)}
@@ -32,15 +39,18 @@ table{border-collapse:collapse;width:100%}td{padding:2px 8px 2px 0;vertical-alig
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;width:min(620px,94vw);max-height:90vh;padding:16px}dialog::backdrop{background:#000a}
 label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label select{color:var(--ink)}label.check{display:flex;align-items:center;gap:8px}
 @media(max-width:1450px){main{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.85fr);grid-template-rows:minmax(560px,calc(100vh - 60px)) 380px;overflow:auto}.col.wide{grid-column:1/-1;flex-direction:row}.col.wide section{flex:1!important}}
-@media(max-width:900px){body{height:auto}main{display:block}.col,.col.wide{flex-direction:column;margin-bottom:6px}section{max-height:70vh;min-height:120px;flex:none!important}#camwrap{flex:none;container-type:inline-size;display:block}#view{width:100%}#mapbox{height:280px}#bodybox{height:200px}#spark{height:70px}}
+@media(max-width:900px){body{height:auto}main{display:block}.col,.col.wide{flex-direction:column;margin-bottom:6px}section{max-height:70vh;min-height:120px;flex:none!important}.cam{flex:none;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#live,#model{max-height:none}#mapbox{height:280px}#bodybox{height:200px}#spark{height:70px}}
 </style>
 <header><h1 id="title">SlopDriver</h1><div id="phase" role="status">Loading</div><div id="tiles"></div>
 <button id="drive">Drive</button><button id="observe">Observe only</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
 <main>
 <div class="col">
- <section style="flex:1"><h2>Camera<span id="camnote" class="dim"></span><span class="sp"></span><button id="live">Live</button><button id="seen" class="on">What the model saw</button></h2>
-  <div id="camwrap"><div id="view"><img id="img" src="/api/seen.jpg" alt="Rover camera"><div id="marks"></div><div id="dot"></div></div></div></section>
- <section style="flex:none;max-height:42%"><h2>Decision</h2><div class="body"><div id="act"></div><div id="plan"></div><dl id="mind"></dl></div></section>
+ <section id="live" style="flex:1.25"><h2>Live camera<span id="camnote" class="dim"></span></h2>
+  <div class="cam"><div class="view" id="lview"><canvas id="lcam"></canvas><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div></div>
+  <div id="wheels"><div class="big" id="wnow"></div><div id="bar"><i></i></div><div id="wmore" class="dim"></div></div></section>
+ <section id="model" style="flex:1"><h2><span id="mnote"></span></h2>
+  <div id="pair"><div class="cam"><div class="view" id="view"><img id="img" alt="The picture the model is thinking about"><div id="marks"></div><div id="dot"></div></div></div>
+  <div class="side"><div id="steps"></div><div class="body say" id="says"></div></div></div></section>
 </div>
 <div class="col">
  <section style="flex:none"><h2>Goal</h2><div class="body" id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Give it a mission (empty = its own goals)" aria-label="Mission"><button>Set</button><button type="button" id="newgoal" title="Drop its own goal and let it pick another">New goal</button></form></section>
@@ -62,7 +72,7 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 </main>
 <dialog id="sbox"><form id="sform"></form></dialog>
 <script>
-const $=i=>document.getElementById(i);let S=null,source='seen',shown='',loading=null;
+const $=i=>document.getElementById(i);let S=null,N=null,loaded=0,wanted=0;
 const put=(e,t)=>{t=t??'';if(e.textContent!==t)e.textContent=t};
 const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
 async function act(op,more={}){const r=await fetch('/api/action',{method:'POST',headers:{'content-type':'application/json','X-Driver-Request':'1'},body:JSON.stringify({op,...more})});const j=await r.json();if(j.error)alert(j.error);tick();return j}
@@ -93,17 +103,11 @@ function drawBody(){const[g,W,H]=pen($('bodyc')),s=S.sensors||{},R=Math.min(H*.3
 function drawSpark(){const[g,W,H]=pen($('sparkc')),d=S.llm.recent||[];if(!d.length)return;const top=Math.max(5,...d),w=(W-50)/50;
  g.fillStyle='#8b979f';g.fillText(top.toFixed(1)+' s',W-38,12);g.fillText('0',W-38,H-4);
  d.forEach((v,i)=>{const h=v/top*(H-8);g.fillStyle=v>5?'#f0b45a':'#5fd08a';g.fillRect(8+(50-d.length+i)*w,H-h-2,Math.max(1,w-2),h)})}
-function render(){const s=S,d=s.decision,b=s.battery,x=s.sensors||{};
- put($('title'),s.nickname);put($('phase'),s.phase+(s.llm.progress!=null?' '+s.llm.progress+'%':'')+(s.problem?' | '+s.problem:''));$('phase').className=s.problem?'bad':'';
+function render(){const s=S,b=s.battery,x=s.sensors||{};
+ put($('title'),s.nickname);
  $('drive').className=s.mode==='drive'?'on':'';$('observe').className=s.mode==='observe'?'on':'';
  const t=s.tally,pct=t.forward?Math.round(100*t.bumps/t.forward):0;
  list($('tiles'),[['rover',s.rover||'none'],['battery',b&&b.percent!=null?Math.round(b.percent)+'%':'?'],['driven',s.travelled+' m'],['decisions',s.decisions],['bumps',t.bumps+' / '+t.forward+' drives ('+pct+'%)'],['held back',t.refused]],([k,v])=>{const e=el('div');e.append(el('span',k),String(v));return e});
- const seen=source==='seen',id=seen?s.shown.id:s.frame_seq,key=source+id;
- if(key!==shown&&id){shown=key;loading=seen?s.shown:{marks:[],dot:null};$('img').src='/api/'+source+'.jpg?id='+id}
- put($('camnote'),s.media+(s.frame_age!=null?', '+s.frame_age.toFixed(1)+' s old':''));
- const go=d&&['go','approach','push'].includes(d.act);
- const last=s.history[s.history.length-1];put($('act'),d?d.did:'No decision yet');put($('plan'),d&&d.plan);
- if(d)pairs($('mind'),{'It sees':d.see,'Mission target':d.goal_in_view==null?'':(d.goal_in_view?'in the picture. ':'not in the picture. ')+(d.doubt||''),'What came of it':last&&last.result,'It says':d.say,'Could have chosen':(d.options||[]).join(', '),'Aimed at':go?`x ${d.x}, y ${d.y}`:'','Took':d.seconds+' s'});
  const steps=[];for(const e of s.events){if(e.kind==='decision')steps.push({...e});else if(e.kind==='result'){const m=steps.findLast(q=>q.did===e.did);if(m)m.result=e.result}else if(['say','mission','goal','name','camera','error'].includes(e.kind))steps.push(e)}
  list($('thoughts'),steps.reverse(),e=>{const q=el('li',null,e.kind==='decision'?'':'evt');q.append(el('time',new Date(e.ts*1000).toLocaleTimeString([],{hour12:false})));
   if(e.kind==='decision')q.append(el('div',e.plan),el('b',e.did),' → ',el('span',e.result,/not driven|bumped|failed|stuck|could not|not finished/.test(e.result)?'bad':''),el('div','Saw: '+e.see,'dim'));else q.append(el('b',{say:'Said: ',mission:'Mission: ',goal:'Goal: ',name:'Name: ',camera:'Camera: ',error:'Error: '}[e.kind]),e.text+(e.why?' ('+e.why+')':''));return q});
@@ -117,12 +121,40 @@ function render(){const s=S,d=s.decision,b=s.battery,x=s.sensors||{};
  pairs($('stats'),{Control:s.permitted?'granted':'waiting',Dock:s.docked?'docked':'off dock',Position:s.map.pose.slice(0,2).join(', ')+' m',Heading:Math.round(((s.map.pose[2]%360)+360)%360)+'°',Voltage:n(x.voltageMv??x.batteryVoltageMv??x.voltage,'V',1000),Current:n(x.currentMa??x.current,'mA'),Odometry:s.odometry,'Ignored sensors':s.stuck_sensors.join(', ')||'none',
   Lens:s.lens.hfov+'° '+s.lens.model+(s.lens.measured?'':' (guess)'),'Camera height':s.lens.height_cm+' cm, '+s.lens.tilt+'°'+(s.lens.height_measured?'':' (guess)'),Model:s.llm.model,State:s.llm.state,Average:s.llm.average?s.llm.average+' s':null,Tokens:s.llm.tokens_per_second?s.llm.output_tokens+' at '+s.llm.tokens_per_second+'/s':null});
  list($('robots'),s.robots,r=>{const q=el('tr'),a=el('td'),w=el('span',null,'sw');w.style.background=r.colour||'#555';a.append(w,r.name);q.append(a,el('td',r.doing,'dim'),el('td',r.battery==null?'':r.battery+'%'));return q});
- drawMap();drawBody();drawSpark()}
-// The marks change when their picture has arrived, not before.
-$('img').onload=e=>{if(!e.target.naturalWidth)return;$('view').style.setProperty('--ar',e.target.naturalWidth/e.target.naturalHeight);if(loading)drawMarks(loading)};
+ drawSpark();if(N)renderNow()}
+// Many times a second: what the wheels and the model are doing right now.
+const LOOK={doubt:'Looks most like the goal',goal_in_view:'Goal in the picture',things:'Nearest things',open_floor:'Open floor',plan:'Plan',say:'Says in chat'};
+const word=v=>v===true?'yes':v===false?'no':Array.isArray(v)?v.map(t=>t&&t.label||t&&t.goal||(typeof t==='object'?'':t)).filter(Boolean).join(', '):v&&typeof v==='object'?Object.entries(v).filter(p=>p[1]).map(p=>typeof p[1]==='object'?p[0].replace('_',' ')+': '+(p[1].problem||''):p[0]).join(', ')||'none':String(v??'');
+function lines(c){const s=c.says,out=[];for(const[k,v]of Object.entries(s)){if(k==='bbox_2d')continue;
+  if(c.call==='decide'&&k==='act'){const a=['to','what','place','name','text','degrees','cm','seconds'].filter(q=>s[q]!=null&&s[q]!=='').map(q=>s[q]+({degrees:'°',cm:' cm',seconds:' s'}[q]||''));out.push(['Action',v.replace('_',' ')+(a.length?': '+a.join(' '):''),'do'])}
+  else if(c.call!=='decide'||LOOK[k])out.push([LOOK[k]||k.replace('_',' '),word(v),''])}return out}
+const ICON={go:'Driving',turn:'Turning',back:'Backing up'};
+function renderNow(){const n=N,d=n.doing,m=n.move,c=n.calls,cur=c[c.length-1],busy=cur&&cur.stage!=='done';
+ put($('phase'),n.phase+(S&&S.llm.progress!=null?' '+S.llm.progress+'%':'')+(n.problem?' | '+n.problem:''));$('phase').className=n.problem?'bad':'';
+ put($('camnote'),n.media+(n.frame_age>1?', picture is '+n.frame_age.toFixed(1)+' s old':''));
+ // Wheels
+ $('wheels').className=m?'on':'';const from=d?'decided from picture #'+d.picture:'';
+ put($('wnow'),m&&d?ICON[m.kind]+' now: '+d.did:d&&!d.result?'Doing now: '+d.did:'Wheels stopped'+(busy?', waiting for the model':''));
+ $('bar').firstChild.style.width=m&&m.whole?Math.max(0,Math.min(100,100*(1-m.left/m.whole)))+'%':'0';
+ put($('wmore'),m?`${m.left}${m.unit} of ${m.whole}${m.unit} to go, ${from}`:d?(d.result?'Last: '+d.did+' → '+d.result+', ':'')+from:'Nothing decided yet');
+ const a=n.aim,key=JSON.stringify(a);if($('aim').dataset.k!==key){$('aim').dataset.k=key;const p=a.map(q=>q.join(',')).join(' '),e=a[a.length-1];$('aim').innerHTML=a.length?`<polyline points="${p}"/>`+(m&&m.kind==='go'?`<path d="M${e[0]} ${e[1]}h.0001" stroke-width="18"/>`:''):''}
+ // Model
+ $('model').className=busy?'busy':'';const about=!cur||cur.picture;
+ put($('mnote'),busy?(about?`Model is thinking about picture #${n.shown.id}, taken ${n.shown.age.toFixed(1)} s ago`:'Model is thinking, not about a picture'):n.shown.id?`Model is done with picture #${n.shown.id}, `+(d&&d.picture===n.shown.id&&(m||!d.result)?'the rover is acting on it':'next picture comes when the rover is ready'):'Model has not seen a picture yet');
+ if(n.shown.id&&n.shown.id!==wanted){wanted=n.shown.id;$('img').src='/api/seen.jpg?id='+wanted}
+ drawMarks(loaded===n.shown.id?n.shown:{marks:[],dot:null});
+ list($('steps'),c.map(q=>[q.call,q.stage,q.seconds]),([k,s,t])=>el('span',`${k} ${t.toFixed(1)} s`+(s==='reading'?', reading':s==='writing'?', writing':''),'step '+(s==='done'?'ok':'on')));
+ const box=$('says'),low=box.scrollHeight-box.scrollTop-box.clientHeight<30,all=c.flatMap(lines);
+ list(box,[...all,busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});if(low)box.scrollTop=box.scrollHeight;
+ if(S){S.map.pose=n.pose;S.map.target=n.target;S.contacts=n.contacts;S.wheels=n.wheels;Object.assign(S.sensors,n.lights);drawMap();drawBody()}}
+$('img').onload=e=>{loaded=+new URL(e.target.src).searchParams.get('id');$('view').style.setProperty('--ar',e.target.naturalWidth/e.target.naturalHeight);if(N)renderNow()};
+let painting=false;async function paint(data){if(painting)return;painting=true;try{const b=await createImageBitmap(new Blob([data],{type:'image/jpeg'})),c=$('lcam');if(c.width!==b.width||c.height!==b.height){c.width=b.width;c.height=b.height;$('lview').style.setProperty('--ar',b.width/b.height)}c.getContext('2d').drawImage(b,0,0);b.close()}catch(e){console.error(e)}painting=false}
+function connect(){const w=new WebSocket(location.href.replace(/^http/,'ws').replace(/[?#].*/,'').replace(/\/$/,'')+'/api/live');w.binaryType='arraybuffer';let rev='';
+ w.onmessage=e=>{if(typeof e.data!=='string')return paint(e.data);N=JSON.parse(e.data);renderNow();const r=JSON.stringify(N.rev);if(r!==rev){rev=r;tick()}};
+ w.onclose=()=>{put($('phase'),'Lost contact with the driver, reconnecting');$('phase').className='bad';setTimeout(connect,1000)}}
 function drawMarks({marks,dot}){$('dot').style.display=dot?'block':'none';if(dot){$('dot').style.left=dot[0]/10+'%';$('dot').style.top=dot[1]/10+'%'}
  list($('marks'),marks,([n,b,c])=>{const e=el('div',null,'box '+c);e.style.cssText=`left:${Math.min(b[0],b[2])/10}%;top:${Math.min(b[1],b[3])/10}%;width:${Math.abs(b[2]-b[0])/10}%;height:${Math.abs(b[3]-b[1])/10}%`;e.append(el('span',n));return e})}
-async function tick(){try{const r=await fetch('/api/state');S=await r.json();render()}catch(e){put($('phase'),'Dashboard lost contact with the driver');$('phase').className='bad';console.error(e)}}
+async function tick(){try{const r=await fetch('/api/state');S=await r.json();render()}catch(e){console.error(e)}}
 const F={mrr_url:['MRR server address','text'],nickname:['Nickname','text'],own_name:['It chooses its own name (typing a nickname above turns this off)','checkbox'],speed:['Driving speed, mm/s','number'],speak_aloud:['Also speak chat messages through the rover','checkbox'],chat_missions:['People in chat can give it missions','checkbox'],own_goals:['It chooses its own overall goals when it has no mission','checkbox'],sounds:['It may honk and play tunes','checkbox'],photos:['Post camera pictures in chat (public link, deleted after 3 days)','checkbox'],wheel_base_mm:['Distance between wheels, mm (Roomba 235)','number'],model:['Model','model'],video_mode:['Camera source','video'],admin_token:['Admin session token (leave blank to keep)','password'],ui_password:['Dashboard password (leave blank to keep)','password'],cookie_user_id:['MRR cookie identity (optional)','text']};
 async function settings(){const j=await(await fetch('/api/settings')).json(),f=$('sform');f.replaceChildren(el('h1','Settings'));for(const[k,[t,type]]of Object.entries(F)){const l=el('label');let i;if(type==='model'||type==='video'){i=el('select');for(const[v,n]of Object.entries(type==='model'?j.models:{auto:'Live video, then snapshots',snapshots:'Snapshots only'}))i.add(new Option(n,v));i.value=j.settings[k]}else{i=el('input');i.type=type;if(type==='checkbox'){i.checked=j.settings[k];l.className='check'}else i.value=j.settings[k]??''}i.name=k;type==='checkbox'?l.append(i,t):l.append(t,i);f.append(l)}const b=el('button','Save settings'),q=el('button','Close');q.type='button';q.onclick=()=>$('sbox').close();f.append(b,' ',q)}
 $('sform').onsubmit=async e=>{e.preventDefault();const o={};for(const[k,[,t]]of Object.entries(F)){const i=e.target.elements[k];if(t==='password'&&!i.value)continue;o[k]=t==='checkbox'?i.checked:t==='number'?Number(i.value):i.value}const j=await act('settings',{settings:o});if(j.ok)$('sbox').close()};
@@ -130,6 +162,5 @@ $('gear').onclick=async()=>{await settings();$('sbox').showModal()};
 $('mform').onsubmit=e=>{e.preventDefault();act('mission',{text:$('mtext').value.trim()});$('mtext').value=''};
 $('cform').onsubmit=e=>{e.preventDefault();if($('ctext').value.trim())act('chat',{text:$('ctext').value});$('ctext').value=''};
 $('drive').onclick=()=>act('drive');$('observe').onclick=()=>act('observe');$('stop').onclick=()=>act('stop');$('newgoal').onclick=()=>act('new_goal');$('forget').onclick=()=>confirm('Delete all remembered facts?')&&act('forget');
-for(const n of['live','seen'])$(n).onclick=()=>{source=n;shown='';$('live').className=n==='live'?'on':'';$('seen').className=n==='seen'?'on':'';if(S)render()};
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sbox').open)act('stop')});tick();setInterval(tick,500);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sbox').open)act('stop')});tick();setInterval(tick,1000);connect();
 </script></html>
