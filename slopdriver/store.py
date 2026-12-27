@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 FREE_ROAM = "Explore on your own: see the whole place, look at interesting things, and be good company in chat."
 DEFAULTS = {
     "mrr_url": "", "nickname": "SlopDriver", "cookie_user_id": "", "admin_token": "", "ui_password": "",
-    "auto_connect": True, "run_mode": "drive", "mission_goal": "", "rover": "",
+    "auto_connect": True, "run_mode": "drive", "mission_goal": "",
     "model": "qwen3.5-4b", "speed": 250, "speak_aloud": False, "chat_missions": True, "photos": True, "own_name": True, "own_goals": True, "sounds": True, "video_mode": "auto",
     "wheel_base_mm": 235,
 }
@@ -21,7 +21,7 @@ def validate(changes, current):
         raise ValueError("Unknown settings")
     c = {**current, **changes}
     for k, limit in (("mrr_url", 500), ("nickname", 32), ("cookie_user_id", 35), ("admin_token", 2048),
-                     ("ui_password", 128), ("mission_goal", 400), ("rover", 80), ("model", 40)):
+                     ("ui_password", 128), ("mission_goal", 400), ("model", 40)):
         if not isinstance(c[k], str) or len(c[k]) > limit or any(ord(x) < 32 for x in c[k]):
             raise ValueError("Invalid " + k)
         if k not in ("ui_password", "admin_token"):

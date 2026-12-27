@@ -302,8 +302,8 @@ class Agent:
                 await self.mrr.command(kind)
 
     async def _connection(self):
-        """Connect, get a rover, keep the camera running."""
-        delay, retry_at, asked_at = 2, 0, 0
+        """Connect, take the rover the server assigns, keep the camera running."""
+        delay, retry_at, asked_at, dropped_at = 2, 0, 0, 0
         while True:
             await asyncio.sleep(.5)
             now = time.monotonic()
@@ -324,18 +324,22 @@ class Agent:
                     continue
                 if self.mrr.session is None:
                     continue
-                given, want = self.mrr.assigned, self.cfg["rover"]
+                given = self.mrr.assigned
                 if given != self.mrr.rover:
                     await self._attach(given)
                 self.mrr.check_senses()
-                fits = bool(given) and self.mrr.roomba(given)
-                if (not fits or want and given != want) and now - asked_at > 6:
-                    options = [str(r["id"]) for r in self.mrr.candidates()]
-                    pick = want if want in options else None if fits else next(iter(options), None)
+                if self.mrr.wants_another() and now - asked_at > 6:
+                    pick = next(iter(self.mrr.candidates()), None)
                     if pick:
                         asked_at = now
-                        await self.mrr.request_rover(pick)
+                        await self.mrr.request_rover(str(pick["id"]))
                         await self.mrr.sio.emit("session:resync")
+                # Whoever is taken off a rover, for being idle say, is not queued for another. Joining again is.
+                dropped_at = (dropped_at or now) if self.mrr.left_out() else 0
+                if dropped_at and now - dropped_at > 60:
+                    dropped_at = 0
+                    self.event("rover", text="Taken off the rover and not in the queue, joining again")
+                    await self.mrr.disconnect()
                 self.problem = ""
             except asyncio.CancelledError:
                 raise

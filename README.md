@@ -20,7 +20,7 @@ The model needs about 3.7 GB of free GPU memory. The container is capped at 3 GB
 
 ## How it drives
 
-It only takes Roombas: rovers that report a Roomba battery and have wheel encoders, bumpers and proximity sensors. Anything else is left alone, even if MRR assigns it.
+It only takes Roombas: rovers that report a Roomba battery and have wheel encoders, bumpers and proximity sensors. It drives the one MRR assigns, and asks for another only if that one isn't a Roomba.
 
 The model gets the current camera picture and a short plain-text description of its situation, and answers with one action. That takes about 5 seconds:
 

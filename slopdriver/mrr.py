@@ -81,6 +81,16 @@ class MRR:
         r = next((r for r in self.roster if str(r.get("id")) == rid), {})
         return rid not in self.unfit and type((r.get("battery") or {}).get("full")) in (int, float)
 
+    def wants_another(self):
+        """The server picks the rover. Ask for one only if it isn't a Roomba, or as an admin, who never gets one assigned."""
+        if self.assigned:
+            return not self.roomba(self.assigned)
+        return (self.session or {}).get("role") in ("admin", "lockdown")
+
+    def left_out(self):
+        s = self.session or {}
+        return s.get("role") == "user" and not self.assigned and (s.get("assignment") or {}).get("status") != "waiting"
+
     def check_senses(self):
         if self.rover and self.sensors and any(self.sensors.get(k) is None for k in SENSES) and self.rover not in self.unfit:
             self.unfit.add(self.rover)
@@ -273,7 +283,7 @@ class MRR:
         def rank(r):
             b = r.get("batteryState") or {}
             helping = r.get("needsHelp") or ((r.get("roverState") or {}).get("help") or {}).get("needed")
-            return (bool(helping), bool(b.get("needsCharge") or b.get("urgentActive")), not r.get("media"),
+            return (bool(helping), len((r.get("turn") or {}).get("queue") or ()), bool(b.get("needsCharge") or b.get("urgentActive")), not r.get("media"),
                     -(b.get("percentDisplay") or 50))
         ok = [r for r in self.roster if self.roomba(str(r.get("id"))) and not r.get("locked")
               and (not (r.get("private") or {}).get("enabled") or (r.get("private") or {}).get("open"))]

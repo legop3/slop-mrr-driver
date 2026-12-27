@@ -463,6 +463,20 @@ def test_only_drives_roombas(agent, monkeypatch):
     assert m.roomba("WALL-E")
 
 
+def test_the_server_picks_the_rover(agent):
+    m, bat = agent.mrr, {"battery": {"full": 2068}}
+    def session(role="user", **assignment):
+        m.session = {"role": role, "assignment": assignment, "roster": [
+            {"id": "Cozmo"}, {"id": "Splat", **bat, "turn": {"queue": ["someone"]}}, {"id": "WALL-E", **bat}]}
+        return m.wants_another(), m.left_out()
+    assert session(roverId="Splat", status="assigned") == (False, False)
+    assert session(roverId="Cozmo", status="assigned") == (True, False)
+    assert [r["id"] for r in m.candidates()] == ["WALL-E", "Splat"]          # nobody is queueing for WALL-E
+    assert session(roverId=None, status="waiting") == (False, False)
+    assert session(roverId=None, status=None) == (False, True)               # removed: not queued either
+    assert session("admin", roverId=None, status=None) == (True, False)
+
+
 def test_own_bars_are_blacked_out():
     out = io.BytesIO()
     Image.new("RGB", (640, 480), "white").save(out, "JPEG")
