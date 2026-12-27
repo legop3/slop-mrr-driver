@@ -20,6 +20,7 @@ from .llm import LLM, partial
 from .mrr import MRR
 from .pilot import Move, Pilot
 from .recorder import Recorder
+from .revisit import Views, features
 from .store import FREE_ROAM
 from .world import LIGHTS, Contacts, Odometry, Place, colour_name
 
@@ -53,6 +54,7 @@ class Agent:
         self.shown, self.pictures = {"id": 0, "taken": 0, "marks": [], "dot": None, "ahead": True}, deque(maxlen=5)
         self.doing = None                     # the action being carried out, or the last one, and the picture it came from
         self.lens = Lens()
+        self.views, self.fixes = Views(CAMERA_AHEAD), deque(maxlen=200)     # places it knows by sight; (degrees, metres) the wheels were off
         self.lens_turns = deque(maxlen=12)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
         self.last_photo = -99
@@ -146,6 +148,27 @@ class Agent:
             self.still = None
             await self.pilot.stuck(s["pose"])
             self.place.untrail(s["pose"], s["trail"])
+
+    def _recognise(self, jpeg):
+        """Which places it pictured before are in this picture. Needs to know the lens and the bars of this very rover."""
+        if not self.lens_locked or self.body is None or self.views.jpeg == jpeg:
+            return None
+        self.views.jpeg = jpeg
+        view = features(jpeg, self.body)
+        return view and (view, self.views.find(view, self.lens))
+
+    def _locate(self, sight, pose):
+        """Put the rover where the camera shows it is, when the wheels have it wrong."""
+        if not sight:
+            return pose
+        view, found = sight
+        there = self.views.settle(view, pose, found)
+        if found:
+            off = math.degrees(there[2] - pose[2]), math.dist(there[:2], pose[:2])
+            self.odo.shift(pose, there)
+            self.fixes.append((round(off[0]), round(off[1], 2)))
+            self.rec.write("place", wheels=pose, camera=there, found=[[m[1], *(round(v, 3) for v in m[2:])] for m in found])
+        return there
 
     async def _record_camera(self):
         """What happened between the pictures the model looked at: one small picture a second while moving."""
@@ -483,6 +506,8 @@ class Agent:
         self.odo.reset()
         self.contacts.__init__()
         self.place.clear()
+        self.views.clear()                  # another rover, another camera, another starting point
+        self.fixes.clear()
         self.history.clear()
 
     # ---- what the model gets ----------------------------------------------
@@ -822,10 +847,12 @@ class Agent:
         self.phase = "Thinking"
         self._show(pictures[0][1], taken)
         if not self.mrr.docked():
+            sight = asyncio.create_task(asyncio.to_thread(self._recognise, jpeg))      # takes less time than the look
             mission = self.cfg["mission_goal"]
             seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(mission, self._robots_in_mission()), pictures, brain.eyes_schema(mission), 330, .1))
             if epoch != self.epoch:
                 return
+            pose = self._locate(await sight, pose)
             self._mark(seen)
             actions = self.actions()            # it may have hit something meanwhile
             spot = self.place.landmarks.get(brain.GOAL)
@@ -1356,7 +1383,7 @@ class Agent:
             "contacts": sorted(self.contacts.active), "stuck_sensors": sorted(self.contacts.stuck),
             "map": {"pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "trail": self.place.trail[-600:], "target": target,
                     "things": [(n, [(round(a, 2), round(b, 2)) for a, b in pts[::4]]) for n, pts, _ in self.place.things],
-                    "known": self.place.known(),
+                    "known": self.place.known(), "views": len(self.views.kept), "fixes": list(self.fixes)[-60:],
                     "bumps": [(round(b[0], 2), round(b[1], 2), b[2]) for b in self.place.bumps],
                     "landmarks": {k: (round(v[0], 2), round(v[1], 2)) for k, v in self.place.landmarks.items()}},
             "sensors": m.sensors, "robots": self._roster(), "tally": dict(self.tally),

@@ -98,6 +98,8 @@ The camera is levelled whenever it takes over a rover, because whoever drove bef
 
 It also finds the padded bars at the sides of its own picture, whatever their colour: they are the only thing whose edges stay in the same place wherever it drives. After 20 pictures from different spots their outline is saved per rover, and they are blacked out in what the model gets. Before that it took them for people, robots and plushies. Pictures in chat still show them.
 
+The wheels lose track in every slip and shove. So each picture is compared with the ones it took before from the same rover: where one shows a place again, the camera corrects where the rover is and which way it faces. It needs that rover's own lens measured first, which happens by itself while driving. The map shows how many places it knows by sight.
+
 Bumper or cliff sensors that are permanently on are detected and ignored once the rover has moved 25 cm with them still on. The dashboard lists them.
 
 ## Settings worth knowing

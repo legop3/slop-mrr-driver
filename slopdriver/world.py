@@ -106,6 +106,17 @@ class Odometry:
         self.x, self.y, self.heading = pose
         self.history.append((time.monotonic(), self.pose))
 
+    def shift(self, was, now):
+        """It turns out to be at another spot than the wheels said: was -> now. Keeps what it moved since."""
+        turn = now[2] - was[2]
+        s, c = math.sin(turn), math.cos(turn)
+
+        def there(p):
+            dx, dy = p[0] - was[0], p[1] - was[1]
+            return now[0] + dx * c - dy * s, now[1] + dx * s + dy * c, p[2] + turn
+        self.x, self.y, self.heading = there(self.pose)
+        self.history = deque(((t, there(p)) for t, p in self.history), maxlen=self.history.maxlen)
+
     def at(self, stamp):
         """Pose when a camera frame was taken."""
         for t, pose in reversed(self.history):

@@ -54,7 +54,7 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 </div>
 <div class="col">
  <section style="flex:none"><h2>Goal</h2><div class="body" id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Give it a mission (empty = its own goals)" aria-label="Mission"><button>Set</button><button type="button" id="newgoal" title="Drop its own goal and let it pick another">New goal</button></form></section>
- <section style="flex:1.5"><h2>Map, one square is a metre</h2><div id="mapbox"><canvas id="map" role="img" aria-label="Where it has driven and what it remembers"></canvas></div><div id="key"><i style="background:var(--go)"></i>driven<i style="background:var(--warn)"></i>remembered<i style="background:var(--stop)"></i>bumped<i style="background:var(--info)"></i>in view</div></section>
+ <section style="flex:1.5"><h2>Map, one square is a metre<span id="mapnote" style="font-weight:400"></span></h2><div id="mapbox"><canvas id="map" role="img" aria-label="Where it has driven and what it remembers"></canvas></div><div id="key"><i style="background:var(--go)"></i>driven<i style="background:var(--warn)"></i>remembered<i style="background:var(--stop)"></i>bumped<i style="background:var(--info)"></i>in view</div></section>
  <section style="flex:1"><h2>Chat</h2><div class="body" id="chat"></div><form class="row" id="cform"><input id="ctext" maxlength="300" placeholder="Send as the bot" aria-label="Chat message"><button>Send</button></form></section>
 </div>
 </main>
@@ -78,7 +78,7 @@ function render(){const s=S,b=s.battery;
  if(s.mission)g.append(el('b',s.mission),el('div',s.mission_by?'Mission from '+s.mission_by:'Mission from you','dim'));
  if(p)g.append(el('b','Its own goal: '+p.goal),el('div','Why: '+p.why,'dim'));else if(!s.mission)g.append('Free roam: '+s.free_roam);
  put($('photos'),'Photos ('+s.photos+')');
- drawMap();
+ const fx=s.map.fixes,worst=fx.filter(f=>Math.abs(f[0])>=10||f[1]>=.3).length;put($('mapnote'),s.map.views?`${s.map.views} places known by sight, position corrected ${worst} times`:'');drawMap();
  const c=$('chat'),low=c.scrollHeight-c.scrollTop-c.clientHeight<40;list(c,s.chat,m=>{const p=el('p',null,m.mine?'me':'');p.append(el('b',m.name+' '),...m.text.split(/(https?:\/\/\S+)/).map(t=>{if(!/^https?:/.test(t))return t;const a=el('a',t.replace(/^https?:\/\/([^/]+).*?([^/?]*)(\?.*)?$/,'$1/…/$2'));a.href=t;a.target='_blank';a.rel='noreferrer noopener';return a}));return p});if(low)c.scrollTop=c.scrollHeight;
  if(N)renderNow()}
 // Many times a second: what the wheels and the model are doing right now.
@@ -126,12 +126,12 @@ function drawMap(){const c=$('map'),W=c.clientWidth,H=c.clientHeight,q=devicePix
  const g=c.getContext('2d'),m=S.map,[px,py,h]=N.pose,known=m.known.filter(k=>Math.hypot(k[1]-px,k[2]-py)<9);g.setTransform(q,0,0,q,0,0);g.clearRect(0,0,W,H);g.font='11px system-ui,sans-serif';g.textBaseline='middle';
  const pts=[...m.trail,[px,py],...m.bumps,...known.map(k=>[k[1],k[2]]),...Object.values(m.landmarks)],xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
  const goal=[Math.min((W-70)/Math.max(3,y1-y0),(H-40)/Math.max(3,x1-x0)),(x0+x1)/2,(y0+y1)/2];view=view?view.map((v,i)=>v+(goal[i]-v)*.2):goal;
- const[k,cx,cy]=view,P=(x,y)=>[W/2-(y-cy)*k,H/2-(x-cx)*k],path=a=>{g.beginPath();a.forEach((p,i)=>g[i?'lineTo':'moveTo'](...P(...p)))};
+ const[k,cx,cy]=view,P=(x,y)=>[W/2-(y-cy)*k,H/2-(x-cx)*k],path=(a,gap=99)=>{g.beginPath();a.forEach((p,i)=>g[i&&Math.hypot(p[0]-a[i-1][0],p[1]-a[i-1][1])<gap?'lineTo':'moveTo'](...P(...p)))};
  g.strokeStyle='#ffffff10';g.lineWidth=1;g.beginPath();const nx=Math.ceil(H/k/2)+1,ny=Math.ceil(W/k/2)+1;
  for(let i=-ny;i<=ny;i++){const[a]=P(0,Math.round(cy)+i);g.moveTo(a,0);g.lineTo(a,H)}for(let i=-nx;i<=nx;i++){const[,b]=P(Math.round(cx)+i,0);g.moveTo(0,b);g.lineTo(W,b)}g.stroke();
  const[a,z]=P(px,py),up=-Math.PI/2-h,half=Math.min(S.lens.hfov,170)*Math.PI/360,R=Math.min(2.5*k,150),glow=g.createRadialGradient(a,z,0,a,z,R);
  glow.addColorStop(0,'#62b6f055');glow.addColorStop(1,'#62b6f000');g.fillStyle=glow;g.beginPath();g.moveTo(a,z);g.arc(a,z,R,up-half,up+half);g.fill();
- g.lineJoin='round';g.lineWidth=2;const T=m.trail,n=T.length,part=Math.max(20,Math.ceil(n/8));for(let i=0;i<n;i+=part){g.strokeStyle=`rgba(95,208,138,${.25+.6*Math.min(1,(i+part)/n)})`;path(T.slice(i,i+part+1));g.stroke()}
+ g.lineJoin='round';g.lineWidth=2;const T=m.trail,n=T.length,part=Math.max(20,Math.ceil(n/8));for(let i=0;i<n;i+=part){g.strokeStyle=`rgba(95,208,138,${.25+.6*Math.min(1,(i+part)/n)})`;path(T.slice(i,i+part+1),.4);g.stroke()}
  g.strokeStyle='#f0b45a';g.lineWidth=3;for(const t of m.things){path(t[1]);g.stroke()}
  g.strokeStyle='#e5615a';g.lineWidth=2;for(const b of m.bumps){const[u,v]=P(b[0],b[1]);g.beginPath();g.moveTo(u-4,v-4);g.lineTo(u+4,v+4);g.moveTo(u+4,v-4);g.lineTo(u-4,v+4);g.stroke()}
  // The nearest and newest get their name first; one that would cover another stays a dot.

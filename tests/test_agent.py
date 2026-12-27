@@ -775,3 +775,19 @@ def test_things_stay_pinned_to_the_floor_in_the_live_picture(agent):
     agent.place.things.clear()
     agent.place.things.append(("behind", [(-2, .2), (-2, -.2)], time.monotonic()))
     assert agent.now()["tags"] == []
+
+
+def test_places_are_known_by_sight_only_with_a_measured_camera(agent, monkeypatch):
+    from slopdriver import agent as module
+    monkeypatch.setattr(module, "features", lambda *_: "view")
+    monkeypatch.setattr(agent.views, "find", lambda *_: [])
+    agent.lens_locked, agent.body = False, [None, None]
+    assert agent._recognise(b"1") is None
+    agent.lens_locked, agent.body = True, None                  # its own bars are the same everywhere
+    assert agent._recognise(b"1") is None
+    agent.body = [None, None]
+    assert agent._recognise(b"1") == ("view", []) and agent._recognise(b"1") is None        # a frozen video
+    agent._locate(("view", []), (0, 0, 0))
+    assert agent.views.kept
+    agent._new_place()                                          # another rover has another camera
+    assert not agent.views.kept
