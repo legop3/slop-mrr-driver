@@ -5,7 +5,7 @@ import pytest
 from slopdriver import brain
 from slopdriver.grammar import to_grammar
 
-ALL = ["approach", "go", "turn_left", "turn_right", "back_up", "look_around", "wait", "done"]
+ALL = ["approach", "go", "turn_left", "turn_right", "back_up", "wait", "done"]
 
 
 def names(options):
@@ -21,8 +21,8 @@ def test_only_offered_actions_can_be_written():
 def test_what_it_saw_limits_what_it_can_choose():
     seen = names(brain.schema(ALL, goal_seen=True)["anyOf"])
     unseen = names(brain.schema(ALL, goal_seen=False)["anyOf"])
-    assert "approach" in seen and "done" in seen and "turn_left" not in seen and "look_around" not in seen
-    assert "look_around" in unseen and "turn_left" in unseen and "done" not in unseen and "approach" not in unseen
+    assert "approach" in seen and "done" in seen and "turn_left" not in seen
+    assert "turn_left" in unseen and "done" not in unseen and "approach" not in unseen
 
 
 def test_looking_is_asked_without_history():
@@ -33,11 +33,6 @@ def test_approach_uses_the_box_from_the_look():
     seen = {"doubt": "a ball", "goal_in_view": True, "bbox_2d": [0, 0, 100, 600], "things": [{"label": "ball", "bbox_2d": [0, 0, 99, 600]}]}
     d = brain.parse('{"plan": "p", "act": "approach"}', ["approach"], seen=seen)
     assert (d["x"], d["y"], d["see"]) == (50, 600, "ball")
-
-
-def test_scan_describes_every_view_before_choosing():
-    s = brain.schema(["face"], ["A", "B", "C"])
-    assert list(s["properties"])[:3] == ["A", "B", "C"] and s["required"][-1] == "view"
 
 
 def test_goal_in_view_can_still_turn_away_from_a_bump():
@@ -51,8 +46,6 @@ def test_parse_checks_and_clamps():
     for bad in ({"act": "go", "x": 1}, {"act": "fly"}, {"act": "turn_left", "degrees": None}):
         with pytest.raises(ValueError):
             brain.parse(json.dumps(bad), ["go", "turn_left"])
-    with pytest.raises(ValueError):
-        brain.parse('{"act": "face", "view": "Z"}', ["face"], ["A", "B"])
 
 
 def test_box_becomes_the_floor_contact_point():
@@ -107,11 +100,6 @@ def test_looking_knows_nothing_of_the_past_and_deciding_lists_nothing():
     assert "Mission" not in brain.eyes("") and set(brain.eyes_schema("")["properties"]) == {"things", "open_floor"}
     assert all("things" in o["properties"] for o in brain.eyes_schema("find it")["anyOf"])
     assert all("things" not in o["properties"] for o in brain.schema(["go", "turn_left"])["anyOf"])
-
-
-def test_views_are_kept_without_the_old_direction():
-    d = brain.parse('{"A": "Behind-left: a couch.", "B": "left shoe, wall", "plan": "p", "act": "face", "view": "A"}', ["face"], ["A", "B"])
-    assert d["views"] == {"A": "a couch", "B": "left shoe, wall"}
 
 
 def test_turn_to_offers_only_what_it_remembers():

@@ -21,10 +21,9 @@ from .mrr import MRR
 from .pilot import Move, Pilot
 from .recorder import Recorder
 from .store import FREE_ROAM
-from .world import LIGHTS, Contacts, Odometry, Place, colour_name, direction
+from .world import LIGHTS, Contacts, Odometry, Place, colour_name
 
 log = logging.getLogger("agent")
-LETTERS = "ABCDEFGH"
 PUSH = .5                    # metres to shove something
 CLEAR = .25                  # metres from the middle of the rover to a thing it stops for
 CAMERA_AHEAD = .14          # metres from the middle of the rover to its camera
@@ -50,8 +49,6 @@ class Agent:
         self.effort = Counter()               # since the mission began: actions, and what got in the way
         self.decision, self.decisions, self.ai_text = None, 0, ""
         self.shown, self.pictures = {"id": 0, "marks": [], "dot": None}, deque(maxlen=5)
-        self.scan = None                      # {letter: (jpeg, world heading)}
-        self.looked = deque(maxlen=20)
         self.lens = Lens()
         self.lens_turns = deque(maxlen=12)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
@@ -197,7 +194,7 @@ class Agent:
 
     async def _maybe_choose_goal(self, wish=""):
         """What it wants to do with itself. How is up to the driving decisions."""
-        if (not self.cfg["own_goals"] or self.purpose or self.cfg["mission_goal"] or self.cfg["run_mode"] != "drive" or self.scan
+        if (not self.cfg["own_goals"] or self.purpose or self.cfg["mission_goal"] or self.cfg["run_mode"] != "drive"
                 or time.monotonic() < self.goal_after or len(self.sights) < 12 and not wish):
             return                                      # before it has seen the place it only makes things up
         self.goal_after = time.monotonic() + 60         # when nothing comes of it, drive on first
@@ -392,8 +389,6 @@ class Agent:
         self.contacts.__init__()
         self.place.clear()
         self.history.clear()
-        self.looked = deque(maxlen=20)        # where it has spun around already
-        self.scan = None
 
     # ---- what the model gets ----------------------------------------------
     def actions(self):
@@ -410,8 +405,6 @@ class Agent:
         if b["critical"] and not tried:
             return ["dock"]
         acts = []
-        if self.scan:
-            return ["face"]
         if not self.contacts.bump and not self.contacts.cliff:
             acts += ["approach", "go"]
         last = [h["did"].split()[0] for h in self.history]
@@ -421,16 +414,11 @@ class Agent:
             acts = [a for a in acts if a not in ("approach", "go")]
         elif results and "Nothing ahead has room" in results[-1]:
             acts = [a for a in acts if a not in ("go", "approach")]       # only a turn or backing up changes that
-        # Turning again straight after a turn is where it starts to spin in
-        # circles. Driving, or a proper look around, gets it further.
-        if not (last and last[-1] in ("turn_left", "turn_right", "turn_to:", "face")):
+        # Two turns in a row have shown it all there is to see from one spot.
+        # A third is where it starts to spin in circles, so then it drives, if it can.
+        if "go" not in acts or not (len(last) > 1 and all(a in ("turn_left", "turn_right", "turn_to:") for a in last[-2:])):
             acts += ["turn_left", "turn_right"]
         acts.append("back_up")
-        # A full spin takes about ten seconds and shows the same things from the same spot.
-        here = self.odo.pose[:2]
-        if not (last and last[-1] in ("look_around", "face")) and not (
-                {"go", "turn_left"} <= set(acts) and any(math.dist(p, here) < 1.2 for p in self.looked)):
-            acts.append("look_around")
         acts.append("wait")
         asked = self.cfg["mission_goal"] + " ".join(c["text"] for c in self.mrr.chat if not c["mine"] and not c.get("bot") and c["seq"] > max(0, self.mrr.chat_seq - 4))
         if not tried and (b["low"] or b["critical"] or "dock" in asked.lower()):
@@ -539,7 +527,7 @@ class Agent:
         rows = rows[-6:]
         return [{"name": "you" if m["mine"] else m["name"], "text": re.sub(r"https?://\S+", "(link)", m["text"])[:200], "new": m["seq"] > self.chat_read} for m in rows]
 
-    def _situation(self, pose, views, seen=None, said=()):
+    def _situation(self, pose, seen=None, said=()):
         m, out, extra = self.mrr, [], []
         # On the dock the bumper and floor sensors press against the dock itself.
         if self.contacts.bump and not m.docked():
@@ -584,12 +572,6 @@ class Agent:
         h = list(self.history)
         if len(h) >= 5 and "pose" in h[-5] and math.dist(h[-5]["pose"], pose[:2]) < .25 and not m.docked():
             extra.append("You have been in the same spot for your last 5 actions. Do something different now.")
-        if "look_around" in self.actions() and all(math.dist(p, pose[:2]) > 2 for p in self.looked):
-            extra.append("You have not used look_around in this area yet.")
-        if views:
-            # Choosing between views is about the pictures. History only makes it see what it hoped for.
-            return brain.situation(mission=self.cfg["mission_goal"], name=self.cfg["nickname"], history=[], chat=[],
-                                   hints=list(self.hints), sensors=out, place=self.place.describe(pose), battery="", views=views, robots=self._robots_in_mission())
         extra += self._so_far()
         self.chat_seen = m.chat_seq
         return brain.situation(
@@ -605,7 +587,7 @@ class Agent:
         if e["total"] > len(self.history):
             minutes = round((time.monotonic() - self.mission_since) / 60)
             out.append((f"You have been on this mission for {minutes} minutes: " if self.cfg["mission_goal"] and minutes else "So far: ") +
-                       f"{e['total']} actions, {e['did look_around']} of them full circles.")
+                       f"{e['total']} actions, {e['did go'] + e['did approach']} of them drives.")
         often = [f"{k[3:]} {n} times" for k, n in e.most_common() if k.startswith("by ") and n > 2][:3]
         if often:
             out.append("What kept you from getting through: " + ", ".join(often) + ". Another way round, or somewhere else, may work better.")
@@ -722,20 +704,16 @@ class Agent:
             return ""
 
     async def _decide(self):
-        epoch, actions, scan = self.epoch, self.actions(), self.scan
+        epoch, actions = self.epoch, self.actions()
         self._heard()
-        headings = {k: h for k, (_, h) in scan.items()} if scan else {}
         jpeg = self.mrr.frame
         # The picture is slightly old; use the pose from when it was taken, so a
         # target picked while rolling still lands on the right spot.
-        pose = self.odo.pose if scan else self.odo.at(self.mrr.frame_at - .15)
-        views = [f"{k} = {direction(math.degrees(h - pose[2]))}" for k, h in headings.items()] if scan else None
-        pictures = [(f"VIEW {caption}:", scan[k][0]) for k, caption in zip(scan, views)] if scan else [("", await asyncio.to_thread(resize, jpeg, 960, self.body))]
-        if scan:
-            jpeg = await asyncio.to_thread(contact_sheet, scan)     # for people to look at
+        pose = self.odo.at(self.mrr.frame_at - .15)
+        pictures = [("", await asyncio.to_thread(resize, jpeg, 960, self.body))]
         rolling, began, seen = self.pilot.move, time.monotonic(), None
         self.phase = "Driving and thinking" if rolling else "Thinking"
-        if not scan and not self.mrr.docked():
+        if not self.mrr.docked():
             mission = self.cfg["mission_goal"]
             seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(mission, self._robots_in_mission()), pictures, brain.eyes_schema(mission), 330, .1))
             if epoch != self.epoch:
@@ -746,34 +724,27 @@ class Agent:
                 self.place.landmarks.pop(brain.GOAL)            # it went there, and that was not it
         replying = self._addressed()
         talk = replying or time.monotonic() - self.last_said > self._chattiness()
-        around = [] if scan or self.mrr.docked() else self._around(pose)
+        around = [] if self.mrr.docked() else self._around(pose)
         if around and "turn_left" in actions:
-            # It knows what is where, so it can name what it wants to face. With the plain turns
-            # next to it, it mixes up left and right; and another circle would show the same.
-            circled = any(math.dist(s[:2], pose[:2]) < 1 for s in self.place.spins)
-            actions = [a for a in actions if not (circled and a in ("turn_left", "turn_right", "look_around"))] + ["turn_to"]
-        text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
-        shape = brain.schema(actions, list(headings), seen and seen.get("goal_in_view"), talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"), around)
-        answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
-        d = brain.parse(answer, actions, list(headings), seen)
+            actions = actions + ["turn_to"]     # it mixes up left and right, but not what it wants to face
+        text = self._situation(pose, seen, list(self.said)[-5:] if talk and not replying else ())
+        shape = brain.schema(actions, seen and seen.get("goal_in_view"), talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"), around)
+        answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 330)
+        d = brain.parse(answer, actions, seen)
         self.sights.append(d["see"][:120])
         # Names are only given right after it spotted a robot by itself; told them
         # all the time, it recognises old friends in every pink tube.
-        self.saw_robot = not self.saw_robot and not scan and bool(re.search(r"\b(robot|roomba|rover)\b", d["see"], re.I))
+        self.saw_robot = not self.saw_robot and bool(re.search(r"\b(robot|roomba|rover)\b", d["see"], re.I))
         took = time.monotonic() - began
         self.seconds.append(took)
         self.latency += .3 * (took - self.latency)
         if epoch != self.epoch:
             return
-        self.scan = None
-        if not scan:
-            self.place.looked(pose)
-            self._note_things(d, pose)
-        elif d.get("views"):
-            self.place.spins.append((*pose[:2], [(headings[k], v) for k, v in d["views"].items()]))
+        self.place.looked(pose)
+        self._note_things(d, pose)
         self.decision, self.decisions = {**d, "did": brain.describe_action(d), "options": actions, "seconds": round(took, 1)}, self.decisions + 1
         self.ai_text = text
-        self._show(jpeg if scan else pictures[0][1], d)
+        self._show(pictures[0][1], d)
         self.chat_read = self.chat_seen
         if self.cfg["run_mode"] == "observe":
             self._record(d, "not carried out: observe mode", pose)
@@ -785,7 +756,7 @@ class Agent:
             # It hit something while the model was thinking. The answer was
             # based on a picture from before that, so throw it away and look again.
             return
-        await self._act(d, pose, headings, epoch)
+        await self._act(d, pose)
 
     def _show(self, jpeg, d=None):
         """For the dashboard: a picture together with what the model marked in that very picture."""
@@ -886,7 +857,7 @@ class Agent:
                         else f"drove {dist:.1f} m but touched nothing")
         return text if m.ok else text + ", then " + m.result
 
-    async def _act(self, d, pose, headings, epoch):
+    async def _act(self, d, pose):
         a = d["act"]
         if a in ("go", "approach", "push"):
             bearing, dist = self.lens.floor_point(d["x"] / 1000, d["y"] / 1000, self._aspect())
@@ -942,10 +913,6 @@ class Agent:
         elif a in ("turn_left", "turn_right"):
             deg = d["degrees"] * (1 if a == "turn_left" else -1)
             await self._move(d, Move("turn", heading=pose[2] + math.radians(deg)))
-        elif a == "face":
-            want = headings[d["view"]]
-            here = self.odo.heading
-            await self._move(d, Move("turn", heading=here + math.remainder(want - here, math.tau)))
         elif a == "turn_to":
             bearing = next((b for b, what in self._around(pose) if what == d["what"]), 0)
             await self._move(d, Move("turn", heading=pose[2] + math.radians(bearing)))
@@ -955,8 +922,6 @@ class Agent:
             await self._move(d, Move("turn", heading=self.odo.heading + math.radians(self.place.relative(self.odo.pose, *spot[:2])[0])))
         elif a == "back_up":
             await self._move(d, Move("back", distance=d["cm"] / 100))
-        elif a == "look_around":
-            await self._look_around(d, epoch)
         else:
             if self.pilot.moving and a != "headlight":
                 await self.pilot.halt("you chose to stop")
@@ -1003,29 +968,6 @@ class Agent:
         """Is a nearby spot no longer in front of the rover?"""
         bearing, dist = self.place.relative(self.odo.pose, *spot)
         return dist < .6 and abs(bearing) > 75
-
-    async def _look_around(self, d, epoch):
-        """One full spin, photographing each direction."""
-        n = max(4, min(8, math.ceil(360 / (min(self.lens.hfov, 110) * .8))))
-        width = 640 if n <= 5 else 480        # all of them have to fit in the model's context
-        shots, start = [], self.odo.heading
-        entry = self._record(d, "spinning")
-        for i in range(n):
-            if i:
-                move = self.pilot.start(Move("turn", heading=start + math.tau * i / n))
-                await move.done.wait()
-                if not move.ok:
-                    entry["result"] = "spin interrupted: " + move.result
-                    return
-                await self._settle()
-            if epoch != self.epoch:
-                return
-            shots.append((await asyncio.to_thread(resize, self.mrr.frame, width, self.body), self.odo.heading))
-        entry["result"] = "saw every direction"
-        self.looked.append(self.odo.pose[:2])
-        for _, h in shots:
-            self.place.looked((*self.odo.pose[:2], h))
-        self.scan = dict(zip(LETTERS, shots))
 
     async def _other(self, d):
         a, m = d["act"], self.mrr
@@ -1268,25 +1210,4 @@ def resize(jpeg, width, body=None):
                 rows = [(abs(edge - x * size[0]), y * size[1] / (len(line) - 1)) for y, x in enumerate(line)]
                 ImageDraw.Draw(im).polygon([(edge, 0), *rows, (edge, size[1])], fill="black")
         im.save(out, "JPEG", quality=90)
-    return out.getvalue()
-
-
-def contact_sheet(scan):
-    """All directions in one labelled picture, for the dashboard."""
-    cols = 4 if len(scan) > 6 else 3 if len(scan) > 4 else 2
-    cells = []
-    for data, _ in scan.values():
-        with Image.open(io.BytesIO(data)) as im:
-            im.thumbnail((400, 300))
-            cells.append(im.convert("RGB"))
-    w, h = cells[0].size
-    rows = math.ceil(len(cells) / cols)
-    sheet = Image.new("RGB", (cols * w, rows * (h + 22)), (15, 15, 20))
-    pen = ImageDraw.Draw(sheet)
-    for i, im in enumerate(cells):
-        x, y = i % cols * w, i // cols * (h + 22)
-        sheet.paste(im, (x, y + 22))
-        pen.text((x + 6, y + 1), "VIEW " + LETTERS[i], fill="white", font_size=18)
-    out = io.BytesIO()
-    sheet.save(out, "JPEG", quality=85)
     return out.getvalue()

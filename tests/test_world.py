@@ -93,6 +93,4 @@ def test_recall_tells_only_what_is_outside_the_picture():
         p.see_things([("Couch", [(0, 2)], 0), ("Door", [(3, 0)], 0)])
     p.see_things([("Ghost", [(-2, 0)], 0)])
     assert [(round(b), w) for b, w in p.recall((0, 0, 0), 65)] == [(90, "couch")]      # the door is in view, the ghost was seen once
-    p.spins.append((0, 0, [(0, "a wall"), (math.pi, "metal stairs")]))
-    assert [w for _, w in p.recall((0, 0, 0), 65)] == ["metal stairs"]
-    assert [w for _, w in p.recall((0, 0, math.pi), 65)] == ["a wall"]
+    assert [(round(b), w) for b, w in p.recall((0, 0, math.pi / 2), 65)] == [(-90, "door")]

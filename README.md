@@ -31,7 +31,6 @@ The model gets the current camera picture and a short plain-text description of 
 | `turn_left`, `turn_right` | How many degrees to spin on the spot |
 | `turn_to` | Picks something it remembers outside the picture; the rover turns to face it |
 | `back_up` | How many centimetres to reverse |
-| `look_around` | Spin a full circle, then choose a direction from the pictures |
 | `push` | Boxes a light, loose thing in front of it; the rover shoves it half a metre |
 | `look_up` | Tilts the camera up, describes what is there, and levels it again |
 | `laser` | Points its laser straight ahead for 4 seconds |

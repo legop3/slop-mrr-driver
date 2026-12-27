@@ -19,7 +19,6 @@ HOW TO DRIVE
 - turn_left / turn_right: spin on the spot by some degrees. The camera only looks forward, so turn only to see directions that are not in the picture. To reach something at the side of the picture, use go or approach: they turn by themselves. 90 is a quarter turn, 180 faces backwards.
 - turn_to: turn to face something you know is outside the picture. Give its text exactly. Surer than turn_left and turn_right.
 - back_up: reverse some centimetres. You cannot see behind you. Use it after a bump, then turn away.
-- look_around: spin a full circle and get pictures of every direction. Use it when what you are looking for is not in view, when you enter a new room, when you don't know where to go, or after two failed moves.
 - look_up: tilt the camera up for a moment to see what is above: shelves, table tops, screens, signs, faces. Costs a few seconds.
 - push: shove a light, loose thing that is close in front of you, like a ball, plushie or empty box, about half a metre. Give its bbox_2d. Never push people, pets, robots, furniture, cables, bottles, or anything that could tip, spill or break. Good for playing, for moving something out of your way, or when asked.
 - headlight: switch your lamp on when it is too dark to see, off when it is bright.
@@ -73,7 +72,6 @@ ARGS = {
     "turn_left": {"degrees": _int(10, 180)},
     "turn_right": {"degrees": _int(10, 180)},
     "back_up": {"cm": _int(20, 60)},
-    "look_around": {},
     "wait": {"seconds": _int(1, 10)},
     "undock": {}, "dock": {}, "done": {}, "look_up": {}, "laser": {},
     "push": {"to": _text(40), "bbox_2d": _BOX},
@@ -85,15 +83,11 @@ ARGS = {
 }
 
 
-def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=(), lit=None, around=()):
+def schema(actions, goal_seen=None, talk=True, photo=False, places=(), lit=None, around=()):
     """One JSON shape per action. goal_seen is None without a mission, else the answer from look()."""
-    if headings:
-        # Describing every view before choosing keeps it from picking blind.
-        return _obj({**{k: _text(70) for k in headings}, "plan": _text(90), "act": {"const": "face"},
-                     "view": {"type": "string", "enum": list(headings)}})
     if goal_seen and "approach" in actions:
         # It has the goal in sight: no spinning away from it.
-        actions = [a for a in actions if a not in ("turn_left", "turn_right", "look_around", "look_up")]
+        actions = [a for a in actions if a not in ("turn_left", "turn_right", "look_up")]
     elif goal_seen is False:
         # It has just said the goal is not there: no driving up to it, no declaring victory.
         actions = [a for a in actions if a not in ("done", "approach", "push")]
@@ -245,7 +239,7 @@ REQUEST_SCHEMA = _obj({"meaning": _text(80), "kind": {"type": "string", "enum": 
 CHAT_SCHEMA = _obj({"say": _text(220), "remember": _text(140)})
 
 
-def parse(text, actions, headings=(), seen=None):
+def parse(text, actions, seen=None):
     """Check the model's answer. The schema already shapes it; this catches truncation."""
     d = json.loads(text)
     if seen:
@@ -280,11 +274,6 @@ def parse(text, actions, headings=(), seen=None):
             if not re.search(r"[^\W\d_]{2}", v):
                 v = ""                          # it sometimes writes the coordinates here
         out[k] = v
-    if a == "face":
-        if d.get("view") not in headings:
-            raise ValueError("Unknown view")
-        out["see"] = "; ".join(f"{k}: {d.get(k, '')}" for k in headings)
-        out["view"], out["views"] = d["view"], {k: re.sub(r"^(far )?(ahead|behind|left|right)([- ](left|right))?(:| shows| has| is) *", "", str(d.get(k, "")).strip(" ."), flags=re.I) for k in headings}
     return out
 
 
@@ -295,8 +284,7 @@ def describe_action(d):
             "turn_left": lambda: f"turn_left {d['degrees']}", "turn_right": lambda: f"turn_right {d['degrees']}",
             "back_up": lambda: f"back_up {d['cm']} cm", "wait": lambda: f"wait {d['seconds']} s",
             "headlight": lambda: "headlight " + ("on" if d["on"] else "off"),
-            "turn_to": lambda: "turn_to: " + d["what"], "note": lambda: "note: " + d["text"], "mark": lambda: "mark: " + d["name"], "return_to": lambda: "return_to: " + d["place"],
-            "face": lambda: f"face view {d['view']}"}.get(a, lambda: a)()
+            "turn_to": lambda: "turn_to: " + d["what"], "note": lambda: "note: " + d["text"], "mark": lambda: "mark: " + d["name"], "return_to": lambda: "return_to: " + d["place"]}.get(a, lambda: a)()
 
 
 def _side(box, half):
@@ -305,7 +293,7 @@ def _side(box, half):
     return "straight ahead" if abs(b) < 10 else f"{abs(b)} degrees {'left' if b > 0 else 'right'}"
 
 
-def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", views=None, seen=None, hints=(), giver="", purpose="", half=55, around=()):
+def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", seen=None, hints=(), giver="", purpose="", half=55, around=()):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            (f"MISSION from {giver or 'your operator'}: " + mission) if mission else
@@ -332,23 +320,17 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
         out.append(battery)
     out += sensors
     out += extra
-    if views:
-        out.append("The pictures show every direction around you, from your full circle: " + "; ".join(views) +
-                   ". For each view name the things in it, near to far; if a wall or furniture fills the picture, say so. Then pick the view to drive toward: " +
-                   ("the one showing what your mission needs. If none does, " if mission else "") +
-                   "the one with a doorway or long open floor leading somewhere you have not been.")
-    else:
-        if seen and seen.get("things"):
-            out.append("In the picture, nearest first: " + ", ".join(f"{t['label']} ({_side(t['bbox_2d'], half)})" for t in seen["things"]) + ".")
-        if seen and seen.get("open_floor"):
-            free = [w for k, w in (("left", "on the left"), ("middle", "in the middle"), ("right", "on the right")) if seen["open_floor"][k]]
-            out.append("Open floor to drive on: " + ", ".join(free) + "." if free else "There is no open floor ahead: turn or back up.")
-        if seen and "goal_in_view" in seen:
-            if seen["goal_in_view"]:
-                out.append("What your mission needs IS in the picture, " + _side(seen["bbox_2d"], half) +
-                           ". If you are next to it, or can get no closer, the mission is finished: done. Otherwise approach drives up to it.")
-            else:
-                out.append("What your mission needs does not seem to be in the picture. " + seen["doubt"] + " If it is in what you know is around you, turn_to that. "
-                           "Otherwise work out where it could be and go there.")
-        out.append("The picture is what you see right now. Decide your next action.")
+    if seen and seen.get("things"):
+        out.append("In the picture, nearest first: " + ", ".join(f"{t['label']} ({_side(t['bbox_2d'], half)})" for t in seen["things"]) + ".")
+    if seen and seen.get("open_floor"):
+        free = [w for k, w in (("left", "on the left"), ("middle", "in the middle"), ("right", "on the right")) if seen["open_floor"][k]]
+        out.append("Open floor to drive on: " + ", ".join(free) + "." if free else "There is no open floor ahead: turn or back up.")
+    if seen and "goal_in_view" in seen:
+        if seen["goal_in_view"]:
+            out.append("What your mission needs IS in the picture, " + _side(seen["bbox_2d"], half) +
+                       ". If you are next to it, or can get no closer, the mission is finished: done. Otherwise approach drives up to it.")
+        else:
+            out.append("What your mission needs does not seem to be in the picture. " + seen["doubt"] + " If it is in what you know is around you, turn_to that. "
+                       "Otherwise work out where it could be and go there.")
+    out.append("The picture is what you see right now. Decide your next action.")
     return "\n".join(out)

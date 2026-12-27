@@ -7,7 +7,7 @@ import time
 import pytest
 from PIL import Image
 
-from slopdriver.agent import Agent, contact_sheet, resize
+from slopdriver.agent import Agent, resize
 from slopdriver.store import Store
 
 
@@ -31,25 +31,15 @@ def did(agent, *actions):
 
 
 def test_normal_choices(agent):
-    assert {"approach", "go", "turn_left", "turn_right", "back_up", "look_around"} <= set(did(agent))
+    assert {"approach", "go", "turn_left", "turn_right", "back_up"} <= set(did(agent))
 
 
-def test_after_a_turn_it_drives_or_looks_around(agent):
-    assert "turn_left" in did(agent, "turn_right 90", "go: floor")
-    acts = did(agent, "turn_right 90")
-    assert "turn_left" not in acts and "turn_right" not in acts and "look_around" in acts and "go" in acts
-
-
-def test_never_asks_for_a_second_scan_right_after_one(agent):
-    assert "look_around" not in did(agent, "look_around", "face view B")
-
-
-def test_scan_comes_back_after_driving_on(agent):
-    agent.looked.append((0, 0))
-    assert "look_around" not in did(agent, "go: floor")
-    assert "look_around" in did(agent, "turn_left 90", "turn_left 90")
-    agent.odo.x = 1.5
-    assert "look_around" in did(agent, "go: floor")
+def test_two_turns_are_enough_then_it_drives(agent):
+    assert "turn_left" in did(agent, "turn_right 90")
+    acts = did(agent, "turn_right 90", "turn_to: couch")
+    assert "turn_left" not in acts and "turn_right" not in acts and "go" in acts
+    agent.contacts.active = {"bumpLeft"}
+    assert "turn_left" in did(agent, "turn_right 90", "turn_right 90")
 
 
 def test_bumped_rover_cannot_choose_forward(agent):
@@ -60,7 +50,7 @@ def test_bumped_rover_cannot_choose_forward(agent):
 
 def test_there_is_always_a_way_to_move(agent):
     agent.contacts.active = {"bumpLeft"}
-    for h in (["turn_left 90"] * 3, ["look_around", "face view A"], ["turn_left 9", "face view A"]):
+    for h in (["turn_left 90"] * 3, ["turn_left 9", "turn_to: couch"]):
         assert "back_up" in did(agent, *h)
 
 
@@ -100,7 +90,6 @@ def test_only_answers_chat_that_is_about_it(agent):
 
 def test_pictures(agent):
     assert Image.open(io.BytesIO(resize(picture(), 960))).size == (960, 540)
-    assert Image.open(io.BytesIO(contact_sheet({"A": (picture(), 0), "B": (picture(), 1)}))).size[0] == 800
 
 
 def test_stopping_also_stops_homing(agent, monkeypatch):
@@ -339,7 +328,7 @@ def test_push_only_with_a_clear_way_to_the_thing(agent, monkeypatch):
         moves.clear()
         agent.place.clear()
         agent._note_things({"boxes": boxes}, (0, 0, 0))
-        asyncio.run(agent._act(ball, (0, 0, 0), {}, 0))
+        asyncio.run(agent._act(ball, (0, 0, 0)))
         assert len(moves) == allowed
     assert "shark is in the way" in agent.history[-1]["result"]
 

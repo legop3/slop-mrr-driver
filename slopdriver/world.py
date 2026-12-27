@@ -162,7 +162,6 @@ class Place:
         self.looks = deque(maxlen=40)       # poses pictures were judged from
         self.things = deque(maxlen=24)      # (name, floor points, time): what it boxed lately
         self.memory = {}                    # name -> (x, y, times seen): the same, kept for good
-        self.spins = deque(maxlen=12)       # (x, y, [(heading, what was there)]) of each full circle
 
     def looked(self, pose):
         self.looks.append(pose)
@@ -214,10 +213,6 @@ class Place:
         """
         def outside(b):
             return abs(math.remainder(b, 360)) > half
-        spin = next((s for s in reversed(self.spins) if math.dist(s[:2], pose[:2]) < 1), None)
-        if spin:
-            views = [(math.degrees(h - pose[2]), text) for h, text in spin[2]]
-            return [(math.remainder(b, 360), text) for b, text in views if text and outside(b)]
         near = []
         for name, (x, y, n) in self.memory.items():
             b, d = self.relative(pose, x, y)
