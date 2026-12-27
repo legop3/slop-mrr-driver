@@ -153,6 +153,9 @@ class Contacts:
         return bool(self.active & {"wheelDropLeft", "wheelDropRight"})
 
 
+VAGUE = re.compile(r"\b(objects?|things?|items?|shapes?|structures?|something)\W*$")       # "dark object" is nothing to go back to
+
+
 class Known:
     """A thing it has seen, which stays where it is when it looks away.
 
@@ -168,7 +171,8 @@ class Known:
 
     @property
     def name(self):
-        return self.names.most_common(1)[0][0]
+        """What it was called most, by a real name if it ever had one."""
+        return max(self.names, key=lambda n: (not VAGUE.search(n), self.names[n]))
 
     @property
     def times(self):
@@ -271,7 +275,7 @@ class Place:
         for k in self.memory:
             b, d = self.relative(pose, *k.spot)
             # What it saw just now it knows. Seen only once and long ago may have been a mistake.
-            if abs(b) > half and .3 < d < 8 and (k.times > 1 or now - k.seen < 120):
+            if abs(b) > half and .3 < d < 8 and not VAGUE.search(k.name) and (k.times > 1 or now - k.seen < 120):
                 rank = d + min(3, (now - k.seen) / 60)
                 if k.name not in near or rank < near[k.name][0]:
                     near[k.name] = rank, b, d
