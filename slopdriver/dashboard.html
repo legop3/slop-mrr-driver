@@ -17,8 +17,8 @@ h2{font-size:11px;font-weight:600;color:var(--dim);margin:0;padding:4px 9px;back
 .view{position:relative;--ar:1.3333;aspect-ratio:var(--ar);width:min(100cqw,calc(100cqh*var(--ar)))}.view>img,.view>canvas,.view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 #aim{fill:none;stroke:var(--go);stroke-width:5;stroke-linecap:round;overflow:hidden}#aim *{vector-effect:non-scaling-stroke}#aim .t{stroke:var(--warn);stroke-width:3}
 .view{overflow:hidden;outline:2px solid var(--line);outline-offset:-2px;transition:outline-color .3s}.view.think{outline-color:var(--info)}.view.act{outline-color:var(--go)}
-/* The still it thinks about lies over the live video in cold blue: whatever moves meanwhile shows in colour. */
-#img{opacity:0;filter:grayscale(1) sepia(1) hue-rotate(165deg) saturate(2.4) brightness(.95);transition:opacity .6s}.think #img{opacity:.62;transition:opacity .15s}.think.apart #img,.think.old #img{opacity:1;filter:none}
+/* The still it thinks about lies half see-through over the live video. */
+#img{opacity:0;transition:opacity .6s}.think #img{opacity:.5;transition:opacity .15s}.think.apart #img,.think.old #img{opacity:1}
 #marks,#dot{opacity:0;transition:opacity .6s}.think #marks,.think #dot{opacity:1;transition:none}.think #tags,.think.apart #aim{display:none}
 .view.think::after{content:"";position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:snap .35s ease-out}@keyframes snap{from{opacity:.5}}
 #tags span{position:absolute;transform:translate(-50%,3px);background:#000b;color:var(--warn);font-size:11px;line-height:1.35;padding:0 4px;border-radius:2px;white-space:nowrap}
@@ -107,7 +107,7 @@ function renderNow(){const n=N,d=n.doing,m=n.move,last=n.calls[n.calls.length-1]
  if(about&&names.includes('decide'))steps.push([mine&&m?ACT[m.kind]:'Move',acting?(m?m.left+m.unit+' to go':'doing it'):mine&&d.result?'done':'',acting?'on':mine&&d.result?'ok':'']);
  list($('steps'),steps,([k,t,x])=>{const e=el('div',null,'step '+x);e.append(el('b',k),el('span',t||'\u00a0'));return e});
  $('model').className=busy||acting?'busy':'';
- put($('mnote'),off?n.phase:busy?(about?'Standing still and thinking. Blue is the picture it thinks about, over the live video; anything that moves meanwhile shows through.':'Thinking, not about a picture'):acting?'Acting on what it decided. The video is live, the labels are the things it saw.':'Live, taking the next picture');
+ put($('mnote'),off?n.phase:busy?(about?'Standing still and thinking. The picture it thinks about lies see-through over the live video.':'Thinking, not about a picture'):acting?'Acting on what it decided. The video is live, the labels are the things it saw.':'Live, taking the next picture');
  if(n.shown.id&&n.shown.id!==wanted){wanted=n.shown.id;$('img').src='/api/seen.jpg?id='+wanted}
  drawMarks(loaded===n.shown.id?n.shown:{marks:[],dot:null});
  const box=$('says').parentNode,low=box.scrollHeight-box.scrollTop-box.clientHeight<30;
