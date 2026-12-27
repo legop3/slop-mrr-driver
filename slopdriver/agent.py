@@ -507,7 +507,7 @@ class Agent:
             no = ("not a Roomba, so it lacks the sensors to drive by" if not m.roomba(rid)
                   else "locked" + (": " + str(r["lockReason"])[:80] if r.get("lockReason") else "") if r.get("locked")
                   else "private" if private.get("enabled") and not private.get("open")
-                  else "MRR does not let it leave its rover now" if s.get("canLeaveRover") is False else "")
+                  else f"MRR wants {m.info.get('name') or 'the rover it has'} docked and charging first" if s.get("canLeaveRover") is False else "")
             queue = [q for q in (r.get("turn") or {}).get("queue") or () if isinstance(q, dict) and q.get("socketId") != s.get("socketId")]
             out.append({"id": rid, "name": r.get("name") or rid, "colour": r.get("color") or "", "about": str(r.get("description") or "")[:120], "no": no, "here": rid == m.rover,
                         "docked": (r.get("docking") or {}).get("phase") in ("charging", "docked"), "battery": (r.get("batteryState") or {}).get("percentDisplay"),
@@ -1521,7 +1521,7 @@ class Agent:
         return {
             "phase": self.phase, "problem": self.problem, "connected": m.connected, "mode": c["run_mode"],
             "mission": c["mission_goal"], "mission_by": self.giver, "purpose": self.purpose if c["own_goals"] else None, "free_roam": FREE_ROAM, "nickname": c["nickname"], "auto_connect": c["auto_connect"],
-            "rover": m.info.get("name") or m.rover, "rovers": self.rovers(), "closed": m.closed(),
+            "rover": m.info.get("name") or m.rover, "rovers": self.rovers(), "closed": m.closed(), "must_dock": (m.session or {}).get("canLeaveRover") is False,
             "permitted": m.permitted(), "docked": m.docked() if m.rover else None, "battery": m.battery() if m.rover else None,
             "media": m.media, "frame_seq": m.frame_seq, "frame_age": round(time.monotonic() - m.frame_at, 1) if m.frame else None,
             "decision": self.decision, "decisions": self.decisions, "history": [{k: v for k, v in e.items() if k != "pose"} for e in self.history],

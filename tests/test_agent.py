@@ -886,6 +886,9 @@ def test_a_person_can_choose_the_rover(agent, monkeypatch):
     assert choose("Splat") is None and not sent                 # it has that one
     assert choose("WALL-E") is None and sent == [("session:requestControl", {"roverId": "WALL-E"})]
     assert [r["people"] for r in agent.status()["rovers"]] == [[], [], ["caydu"], []]
+    m.session["canLeaveRover"] = False
+    assert "docked and charging first" in choose("WALL-E") and len(sent) == 1
+    m.session["canLeaveRover"] = True
     m.session["mode"] = "admin"
     assert "for admins only" in choose("WALL-E") and len(sent) == 2      # the server has the last word
     m.session["serverMode"] = "restricted"
