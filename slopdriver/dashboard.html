@@ -28,7 +28,7 @@ h2{font-size:11px;font-weight:600;color:var(--dim);margin:0;padding:4px 9px;back
 #model.busy{border-color:var(--info)}#pair{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.9fr) minmax(250px,1fr)}
 #steps{display:flex;gap:4px;padding:8px}.step{flex:1;border:1px solid var(--line);border-radius:4px;padding:5px 10px;color:var(--dim);min-width:0}.step b{display:block;font-size:14px;font-weight:650}.step span{font-family:var(--mono);font-size:12px;white-space:nowrap}
 .step.on{border-color:var(--info);background:#12222e;color:var(--info)}.step.ok b{color:var(--ink)}.view.old #lcam{opacity:.25}
-.side{display:flex;flex-direction:column;min-height:0}.say{font-size:16px;padding:4px 14px 10px}.say p{margin:0 0 12px}.say small{display:block;color:var(--dim);font-size:12px}.say .do{font-size:21px;font-weight:650;color:var(--go)}
+.side{display:flex;flex-direction:column;min-height:0}.side .say{flex:0 1 auto}#raw{flex:1 1 0;min-height:110px;margin:0;border-top:1px solid var(--line);font:12px/1.5 var(--mono);color:var(--dim);white-space:pre-wrap}#raw b{display:block;color:var(--ink);font-weight:600}#raw b+span{display:block;margin-bottom:10px}.say{font-size:16px;padding:4px 14px 10px}.say p{margin:0 0 12px}.say small{display:block;color:var(--dim);font-size:12px}.say .do{font-size:21px;font-weight:650;color:var(--go)}
 .caret::after{content:"";display:inline-block;width:7px;height:13px;margin-left:3px;background:var(--info);vertical-align:-2px;animation:b 1s steps(2) infinite}@keyframes b{50%{opacity:0}}@media(prefers-reduced-motion:reduce){.caret::after,.view.think::after{animation:none}}
 #dot{position:absolute;width:26px;height:26px;margin:-13px;border:3px solid var(--go);border-radius:50%;box-shadow:0 0 0 2px #000a;display:none}
 .box{position:absolute;border:2px solid var(--warn);border-radius:2px;pointer-events:none}.box.goal{border-color:var(--info)}.box span{position:absolute;left:0;top:0;background:#000c;color:#fff;font-size:11px;line-height:1.35;padding:0 4px;white-space:nowrap}
@@ -49,7 +49,7 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 <div class="col">
  <section id="model" style="flex:4"><h2 id="mnote"></h2><div id="steps"></div>
   <div id="pair"><div class="cam"><div class="view" id="view"><canvas id="lcam" aria-label="Live camera"></canvas><img id="img" alt="The picture the model is thinking about"><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg><div id="tags"></div><div id="marks"></div><div id="dot"></div><div id="badge"><span id="blive"></span><span id="bpic"></span></div><div id="hud" hidden><span id="htext"></span><div id="bar"><i></i></div></div></div></div>
-  <div class="side"><div class="body say"><div id="says"></div><div id="doing" hidden><p><small id="dwhat"></small><span id="dtext"></span></p></div></div></div></div></section>
+  <div class="side"><div class="body say"><div id="says"></div><div id="doing" hidden><p><small id="dwhat"></small><span id="dtext"></span></p></div></div><pre class="body" id="raw" tabindex="0" aria-label="Raw output of the model"></pre></div></div></section>
  <section style="flex:1"><h2>Before this</h2><div class="body"><ul id="thoughts"></ul></div></section>
 </div>
 <div class="col">
@@ -112,6 +112,8 @@ function renderNow(){const n=N,d=n.doing,m=n.move,last=n.calls[n.calls.length-1]
  drawMarks(loaded===n.shown.id?n.shown:{marks:[],dot:null});
  const box=$('says').parentNode,low=box.scrollHeight-box.scrollTop-box.clientHeight<30;
  list($('says'),[...c.flatMap(lines).map(q=>q[2]&&mine?[q[0],d.did.replace('_',' '),q[2]]:q),busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});
+ const raw=$('raw'),end=raw.scrollHeight-raw.scrollTop-raw.clientHeight<30;
+ list(raw,c.flatMap(q=>[['b',q.call+', raw output'],['span',q.raw||'(reading the picture and the question)',q.stage==='writing'?'caret':'']]),([t,x,k])=>el(t,x,k));if(end)raw.scrollTop=raw.scrollHeight;
  $('doing').hidden=busy||!mine||!!m;if(mine){const r=d.result;put($('dwhat'),r?'What came of it':'Doing it now');put($('dtext'),r);$('dtext').className=/not driven|bumped|failed|stuck|could not|not finished/.test(r)?'bad':'';}
  if(low)box.scrollTop=box.scrollHeight}
 $('img').onload=e=>{loaded=+new URL(e.target.src).searchParams.get('id');if(N)renderNow()};

@@ -1306,7 +1306,7 @@ class Agent:
         """What changes many times a second: the question it is answering and the move it is making."""
         m, t, move, shown = self.mrr, time.monotonic(), self.pilot.move, self.shown
         calls = [{"call": CALLS.get(c["system"], "think"), "picture": bool(c["pictures"]), "seconds": round((c["ended"] or t) - c["began"], 1),
-                  "stage": "done" if c["ended"] else "writing" if c["text"] else "reading", "says": partial(c["text"])} for c in list(self.llm.calls)]
+                  "stage": "done" if c["ended"] else "writing" if c["text"] else "reading", "says": partial(c["text"]), "raw": c["text"]} for c in list(self.llm.calls)]
         marks = shown["marks"]
         if not marks and calls and calls[-1]["call"] == "look":
             marks = self._marks(calls[-1]["says"])
