@@ -37,14 +37,14 @@ time{font-family:var(--mono);font-size:12px}
 .bad{color:var(--warn)}.dim{color:var(--dim)}time{float:right;color:var(--dim);margin-left:8px}
 a{color:var(--info)}#chat p{margin:0 0 3px}#chat b{color:var(--info)}#chat .me b{color:var(--go)}
 form.row{display:flex;gap:6px;padding:6px 9px;border-top:1px solid var(--line)}.row input{flex:1;min-width:0}
-#pbox{width:min(1500px,96vw);height:92vh}#album{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:12px}#album figure{margin:0}#album img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block;background:#000}#album figcaption{padding:5px 2px}
+#pbox,#tbox{width:min(1500px,96vw);height:92vh}#index{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px 12px}#index figure{margin:0}#index img{width:100%;height:140px;object-fit:contain;border-radius:4px;display:block;background:#000}#index figcaption{padding:4px 2px;overflow-wrap:anywhere}#album{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:12px}#album figure{margin:0}#album img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block;background:#000}#album figcaption{padding:5px 2px}
 #mapbox{flex:1;min-height:0;position:relative}#map{position:absolute;inset:0;width:100%;height:100%}#key{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:4px 9px;color:var(--dim);font-size:11px;border-top:1px solid var(--line)}#key i{width:9px;height:9px;border-radius:2px;margin-left:8px}#key i:first-child{margin-left:0}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;width:min(620px,94vw);max-height:90vh;padding:16px}dialog::backdrop{background:#000a}
 label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label select{color:var(--ink)}label.check{display:flex;align-items:center;gap:8px}
 @media(max-width:900px){html,body{height:auto}main{display:block}.col{margin-bottom:6px}section{max-height:70vh;flex:none!important}.cam{flex:none!important;height:auto!important;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#mapbox{flex:none;height:300px}#model{max-height:none}}
 </style>
 <header><h1 id="title">SlopDriver</h1><div id="phase" role="status">Loading</div><div id="tiles"></div>
-<button id="drive">Drive</button><button id="observe">Observe only</button><button id="photos">Photos</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
+<button id="drive">Drive</button><button id="observe">Observe only</button><button id="things">Things</button><button id="photos">Photos</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
 <main>
 <div class="col">
  <section id="model" style="flex:4"><h2 id="mnote"></h2><div id="steps"></div>
@@ -54,11 +54,12 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 </div>
 <div class="col">
  <section style="flex:none"><h2>Goal</h2><div class="body" id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Give it a mission (empty = its own goals)" aria-label="Mission"><button>Set</button><button type="button" id="newgoal" title="Drop its own goal and let it pick another">New goal</button></form></section>
- <section style="flex:1.5"><h2>Map, one square is a metre<span id="mapnote" style="font-weight:400"></span></h2><div id="mapbox"><canvas id="map" role="img" aria-label="Where it has driven and what it remembers"></canvas></div><div id="key"><i style="background:var(--go)"></i>driven<i style="background:var(--warn)"></i>remembered<i style="background:var(--stop)"></i>bumped<i style="background:var(--info)"></i>in view</div></section>
+ <section style="flex:1.5"><h2>Map, one square is a metre<span id="mapnote" style="font-weight:400"></span></h2><div id="mapbox"><canvas id="map" role="img" aria-label="Where it has driven and what it remembers"></canvas></div><div id="key"><i style="background:var(--go)"></i>driven<i style="background:var(--warn)"></i>remembered<i style="background:var(--stop)"></i>bumped<i style="background:#b98cf0"></i>sensed close<i style="background:var(--info)"></i>in view</div></section>
  <section style="flex:1"><h2>Chat</h2><div class="body" id="chat"></div><form class="row" id="cform"><input id="ctext" maxlength="300" placeholder="Send as the bot" aria-label="Chat message"><button>Send</button></form></section>
 </div>
 </main>
 <dialog id="pbox"><h1>Photos it took</h1><div id="album"></div></dialog>
+<dialog id="tbox"><h1>Things it found</h1><p class="dim">Matched by their photos, whatever it calls them. The newest first; seen at least twice.</p><div id="index"></div></dialog>
 <dialog id="sbox"><form id="sform"></form></dialog>
 <script>
 const $=i=>document.getElementById(i);let S=null,N=null,loaded=0,wanted=0;
@@ -77,7 +78,7 @@ function render(){const s=S,b=s.battery;
  const g=$('mission'),p=s.purpose;g.replaceChildren();
  if(s.mission)g.append(el('b',s.mission),el('div',s.mission_by?'Mission from '+s.mission_by:'Mission from you','dim'));
  if(p)g.append(el('b','Its own goal: '+p.goal),el('div','Why: '+p.why,'dim'));else if(!s.mission)g.append('Free roam: '+s.free_roam);
- put($('photos'),'Photos ('+s.photos+')');
+ put($('photos'),'Photos ('+s.photos+')');put($('things'),'Things ('+s.finds+')');
  const fx=s.map.fixes,worst=fx.filter(f=>Math.abs(f[0])>=10||f[1]>=.3).length;put($('mapnote'),s.map.views?`${s.map.views} places known by sight, position corrected ${worst} times`:'');drawMap();
  const c=$('chat'),low=c.scrollHeight-c.scrollTop-c.clientHeight<40;list(c,s.chat,m=>{const p=el('p',null,m.mine?'me':'');p.append(el('b',m.name+' '),...m.text.split(/(https?:\/\/\S+)/).map(t=>{if(!/^https?:/.test(t))return t;const a=el('a',t.replace(/^https?:\/\/([^/]+).*?([^/?]*)(\?.*)?$/,'$1/…/$2'));a.href=t;a.target='_blank';a.rel='noreferrer noopener';return a}));return p});if(low)c.scrollTop=c.scrollHeight;
  if(N)renderNow()}
@@ -122,7 +123,7 @@ function connect(){const w=new WebSocket(location.href.replace(/^http/,'ws').rep
  w.onmessage=e=>{if(typeof e.data!=='string')return paint(e.data);N=JSON.parse(e.data);renderNow();mapSoon();const r=JSON.stringify(N.rev);if(r!==rev){rev=r;tick()}};
  w.onclose=()=>{put($('phase'),'Lost contact with the driver, reconnecting');$('phase').className='bad';setTimeout(connect,1000)}}
 // North stays up, so the map holds still while the rover turns on it.
-let view=null;
+let view=null;const thumbs=new Map(),thumb=n=>{let i=thumbs.get(n);if(!i){i=new Image;i.src='/api/find/'+n+'.jpg';thumbs.set(n,i);if(thumbs.size>150)thumbs.delete(thumbs.keys().next().value)}return i.complete&&i.naturalWidth?i:null};
 function drawMap(){const c=$('map'),W=c.clientWidth,H=c.clientHeight,q=devicePixelRatio||1;if(!S||!N||!W||!H)return;
  if(c.width!==Math.round(W*q)||c.height!==Math.round(H*q)){c.width=Math.round(W*q);c.height=Math.round(H*q)}
  const g=c.getContext('2d'),m=S.map,[px,py,h]=N.pose,known=m.known.filter(k=>Math.hypot(k[1]-px,k[2]-py)<9);g.setTransform(q,0,0,q,0,0);g.clearRect(0,0,W,H);g.font='11px system-ui,sans-serif';g.textBaseline='middle';
@@ -131,16 +132,20 @@ function drawMap(){const c=$('map'),W=c.clientWidth,H=c.clientHeight,q=devicePix
  const[k,cx,cy]=view,P=(x,y)=>[W/2-(y-cy)*k,H/2-(x-cx)*k],path=(a,gap=99)=>{g.beginPath();a.forEach((p,i)=>g[i&&Math.hypot(p[0]-a[i-1][0],p[1]-a[i-1][1])<gap?'lineTo':'moveTo'](...P(...p)))};
  g.strokeStyle='#ffffff10';g.lineWidth=1;g.beginPath();const nx=Math.ceil(H/k/2)+1,ny=Math.ceil(W/k/2)+1;
  for(let i=-ny;i<=ny;i++){const[a]=P(0,Math.round(cy)+i);g.moveTo(a,0);g.lineTo(a,H)}for(let i=-nx;i<=nx;i++){const[,b]=P(Math.round(cx)+i,0);g.moveTo(0,b);g.lineTo(W,b)}g.stroke();
+ g.fillStyle='#5fd08a26';const q1=.1*k+.4;for(let i=0;i<m.free.length;i+=2){const[u,v]=P(m.free[i]*.1+.1,m.free[i+1]*.1+.1);g.fillRect(u,v,q1,q1)}
+ for(const[x,y,kind]of m.felt){const[u,v]=P(x+.05,y+.05);g.fillStyle=kind==='sensed'?'#b98cf0cc':'#e5615acc';g.fillRect(u,v,q1,q1)}
  const[a,z]=P(px,py),up=-Math.PI/2-h,half=Math.min(S.lens.hfov,170)*Math.PI/360,R=Math.min(2.5*k,150),glow=g.createRadialGradient(a,z,0,a,z,R);
  glow.addColorStop(0,'#62b6f055');glow.addColorStop(1,'#62b6f000');g.fillStyle=glow;g.beginPath();g.moveTo(a,z);g.arc(a,z,R,up-half,up+half);g.fill();
  g.lineJoin='round';g.lineWidth=2;const T=m.trail,n=T.length,part=Math.max(20,Math.ceil(n/8));for(let i=0;i<n;i+=part){g.strokeStyle=`rgba(95,208,138,${.25+.6*Math.min(1,(i+part)/n)})`;path(T.slice(i,i+part+1),.4);g.stroke()}
  g.strokeStyle='#f0b45a';g.lineWidth=3;for(const t of m.things){path(t[1]);g.stroke()}
  g.strokeStyle='#e5615a';g.lineWidth=2;for(const b of m.bumps){const[u,v]=P(b[0],b[1]);g.beginPath();g.moveTo(u-4,v-4);g.lineTo(u+4,v+4);g.moveTo(u+4,v-4);g.lineTo(u-4,v+4);g.stroke()}
  // The nearest and newest get their name first; one that would cover another stays a dot.
- const taken=[[a-12,z-12,a+12,z+12]],name=(t,u,v,col)=>{const w=g.measureText(t).width;for(const[x,y]of[[u+7,v],[u-7-w,v],[u-w/2,v-12],[u-w/2,v+12]]){const r=[x-2,y-7,x+w+2,y+7];if(r[0]<0||r[2]>W||r[1]<0||r[3]>H||taken.some(o=>r[0]<o[2]&&r[2]>o[0]&&r[1]<o[3]&&r[3]>o[1]))continue;taken.push(r);g.fillStyle='#14181bcc';g.fillRect(r[0],r[1],w+4,14);g.fillStyle=col;g.fillText(t,x,y);return}};
+ const taken=[[a-12,z-12,a+12,z+12]],name=(t,u,v,col,far=7)=>{const w=g.measureText(t).width;for(const[x,y]of[[u+far,v],[u-far-w,v],[u-w/2,v-far-5],[u-w/2,v+far+5]]){const r=[x-2,y-7,x+w+2,y+7];if(r[0]<0||r[2]>W||r[1]<0||r[3]>H||taken.some(o=>r[0]<o[2]&&r[2]>o[0]&&r[1]<o[3]&&r[3]>o[1]))continue;taken.push(r);g.fillStyle='#14181bcc';g.fillRect(r[0],r[1],w+4,14);g.fillStyle=col;g.fillText(t,x,y);return}};
  for(const[t,p]of Object.entries(m.landmarks)){const[u,v]=P(...p);g.fillStyle='#e3e8eb';g.fillRect(u-3,v-3,6,6);name(t,u,v,'#e3e8eb')}
  known.sort((p,r)=>Math.hypot(p[1]-px,p[2]-py)+p[3]/60-Math.hypot(r[1]-px,r[2]-py)-r[3]/60);
- for(const[t,x,y,age]of known){const[u,v]=P(x,y),f=age<60?'':age<600?'bb':'77';g.fillStyle='#f0b45a'+f;g.beginPath();g.arc(u,v,3.5,0,7);g.fill();name(t,u,v,'#e3e8eb'+f)}
+ for(const[t,x,y,age,id]of known){const[u,v]=P(x,y),f=age<60?'':age<600?'bb':'77';const im=id&&thumb(id),r=[u-15,v-15,u+15,v+15],fits=im&&W>330&&!taken.some(o=>r[0]<o[2]&&r[2]>o[0]&&r[1]<o[3]&&r[3]>o[1]);
+  if(fits){taken.push([u-14,v-14,u+14,v+14]);const s=Math.min(im.naturalWidth,im.naturalHeight);g.save();g.globalAlpha=age<60?1:age<600?.8:.55;g.beginPath();g.arc(u,v,13,0,7);g.clip();g.drawImage(im,(im.naturalWidth-s)/2,(im.naturalHeight-s)/2,s,s,u-13,v-13,26,26);g.restore();g.strokeStyle='#f0b45a'+f;g.lineWidth=1.5;g.beginPath();g.arc(u,v,13,0,7);g.stroke();name(t,u,v,'#e3e8eb'+f,16)}
+  else{g.fillStyle='#f0b45a'+f;g.beginPath();g.arc(u,v,3.5,0,7);g.fill();name(t,u,v,'#e3e8eb'+f)}}
  if(N.target){const t=P(...N.target);g.strokeStyle='#5fd08a';g.setLineDash([5,4]);g.beginPath();g.moveTo(a,z);g.lineTo(...t);g.stroke();g.setLineDash([]);g.beginPath();g.arc(...t,6,0,7);g.stroke()}
  const w=Math.max(8,.17*k);g.fillStyle='#e3e8eb';g.beginPath();g.arc(a,z,w,0,7);g.fill();g.strokeStyle='#0d1012';g.lineWidth=3;g.beginPath();g.moveTo(a,z);g.lineTo(a+Math.cos(up)*w,z+Math.sin(up)*w);g.stroke()}
 let queued=false;const mapSoon=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;drawMap()})}};
@@ -151,10 +156,13 @@ const F={mrr_url:['MRR server address','text'],nickname:['Nickname','text'],own_
 async function settings(){const j=await(await fetch('/api/settings')).json(),f=$('sform');f.replaceChildren(el('h1','Settings'));for(const[k,[t,type]]of Object.entries(F)){const l=el('label');let i;if(type==='model'||type==='video'){i=el('select');for(const[v,n]of Object.entries(type==='model'?j.models:{auto:'Live video, then snapshots',snapshots:'Snapshots only'}))i.add(new Option(n,v));i.value=j.settings[k]}else{i=el('input');i.type=type;if(type==='checkbox'){i.checked=j.settings[k];l.className='check'}else i.value=j.settings[k]??''}i.name=k;type==='checkbox'?l.append(i,t):l.append(t,i);f.append(l)}const b=el('button','Save settings'),q=el('button','Close');q.type='button';q.onclick=()=>$('sbox').close();const w=el('button','Forget all remembered facts');w.type='button';w.onclick=()=>confirm('Delete all remembered facts?')&&act('forget');f.append(b,' ',q,' ',w)}
 $('sform').onsubmit=async e=>{e.preventDefault();const o={};for(const[k,[,t]]of Object.entries(F)){const i=e.target.elements[k];if(t==='password'&&!i.value)continue;o[k]=t==='checkbox'?i.checked:t==='number'?Number(i.value):i.value}const j=await act('settings',{settings:o});if(j.ok)$('sbox').close()};
 $('photos').onclick=async()=>{const p=await(await fetch('/api/photos')).json();$('album').replaceChildren(...(p.length?p.map(q=>{const f=el('figure'),a=el('a'),i=el('img'),c=el('figcaption',q.caption);a.href=i.src='/api/photo/'+q.id+'.jpg';a.target='_blank';i.loading='lazy';i.alt=q.caption;a.append(i);const w=el('div',new Date(q.ts*1000).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})+(q.rover?', '+q.rover:''),'dim');c.append(w);f.append(a,c);return f}):[el('p','No photos yet.')]));$('pbox').showModal()};
+const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min ago':m<2880?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'};
+$('things').onclick=async()=>{const p=await(await fetch('/api/finds')).json();$('index').replaceChildren(...(p.length?p.map(q=>{const f=el('figure'),i=el('img'),c=el('figcaption');i.src='/api/find/'+q.id+'.jpg?t='+Math.round(q.last);i.loading='lazy';i.alt=q.name;c.append(el('b',q.name),el('div','seen '+q.times+' times, '+ago(q.last),'dim'));if(q.also.length)c.append(el('div','also called '+q.also.join(', '),'dim'));f.append(i,c);return f}):[el('p','Nothing yet. It fills up while it drives.')]));$('tbox').showModal()};
+$('tbox').onclick=e=>{if(e.target===$('tbox'))$('tbox').close()};
 $('pbox').onclick=e=>{if(e.target===$('pbox'))$('pbox').close()};
 $('gear').onclick=async()=>{await settings();$('sbox').showModal()};
 $('mform').onsubmit=e=>{e.preventDefault();act('mission',{text:$('mtext').value.trim()});$('mtext').value=''};
 $('cform').onsubmit=e=>{e.preventDefault();if($('ctext').value.trim())act('chat',{text:$('ctext').value});$('ctext').value=''};
 $('drive').onclick=()=>act('drive');$('observe').onclick=()=>act('observe');$('stop').onclick=()=>act('stop');$('newgoal').onclick=()=>act('new_goal');
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sbox').open&&!$('pbox').open)act('stop')});tick();setInterval(tick,1000);connect();
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sbox').open&&!$('pbox').open&&!$('tbox').open)act('stop')});tick();setInterval(tick,1000);connect();
 </script></html>

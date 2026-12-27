@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from slopdriver.world import MM_PER_COUNT, Contacts, Odometry, Place, angle_words, direction, colour_name
+from slopdriver.world import MM_PER_COUNT, Contacts, Floor, Near, Odometry, Place, angle_words, direction, colour_name
 
 
 def enc(l, r):
@@ -126,4 +126,48 @@ def test_a_dark_object_is_only_told_once_it_has_a_name():
 def test_the_map_names_what_it_remembers():
     p = Place()
     p.see_things([("red couch", [(2, 0)], 0), ("object", [(1, 1)], 0)])
-    assert p.known() == [("red couch", 2, 0, 0)]
+    assert p.known() == [("red couch", 2, 0, 0, None)]
+
+
+def test_the_touchless_bumper_tells_near_from_open_floor():
+    n = Near()
+    assert n.update({"lightBumpLeftSignal": 40, "lightBumpCenterLeftSignal": 900, "lightBumpRightSignal": 20}) == {}      # high from the start: its own
+    assert n.update({"lightBumpLeftSignal": 200, "lightBumpCenterLeftSignal": 900, "lightBumpRightSignal": 1500}) == {"left": 200, "right": 1500}
+    assert Near.words(n.now) == "left (close), right (almost touching)"
+    n.update({"lightBumpLeftSignal": 40})
+    assert n.now == {} and n.closest["left"] == 200
+
+
+def test_the_floor_map_keeps_what_was_driven_and_felt():
+    f = Floor()
+    for i in range(20):
+        f.drive((i * .1, 0, 0))
+    f.feel((1.9, 0, 0), "front")
+    f.settle()
+    assert f.cell(1, .1) in f.free and f.cell(1, .5) not in f.free and f.cell(2.09, 0) in f.felt
+    free, felt = f.around((1.9, 0, 0))
+    assert "behind" in free and "ahead" not in free and felt["ahead"][1] == "hit"
+    for i in range(20, 25):
+        f.drive((i * .1, 0, 0))                                 # it is gone: it drove right through
+    f.settle()
+    assert not f.felt
+
+
+def test_floor_driven_while_slipping_is_not_on_the_map():
+    f = Floor()
+    f.drive((1, 0, 0))
+    f.settle((1, 0, 0), (1, 0, 1.5))
+    assert not f.free
+    f.drive((0, 0, 0))
+    f.drive((1, 0, 0))
+    f.settle((1, 0, 0), (1, .2, 0))
+    assert f.cell(1, .2) in f.free and f.cell(1, -.1) not in f.free
+
+
+def test_a_photo_beats_name_and_distance():
+    p = Place()
+    known, = p.see_things([("blue bag", [(3, 0)], 0)])
+    known.find = 7
+    assert p.see_things([("beanbag chair", [(2.2, .8)], 0)], finds=[7]) == [known] and len(p.memory) == 1
+    p.see_things([("beanbag chair", [(-6, 0)], 0)], finds=[7])
+    assert len(p.memory) == 2                                   # that far away it is another one

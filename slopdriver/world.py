@@ -169,6 +169,100 @@ class Contacts:
         return bool(self.active & {"wheelDropLeft", "wheelDropRight"})
 
 
+class Near:
+    """The touchless bumper: light sensors that notice things a few centimetres away.
+
+    Over open floor they read 10 to 55, in the half second before a bump mostly
+    350 and up. Something of its own in front of one reads high all the time,
+    so each is held against the lowest it ever read.
+    """
+    ANGLES = {"left": 65, "front-left": 38, "front": 0, "front-right": -38, "right": -65}
+
+    def __init__(self):
+        self.floor, self.now, self.closest = {}, {}, {}
+
+    def update(self, sensors):
+        self.now = {}
+        for side, key in LIGHTS:
+            v = sensors.get(key)
+            if _num(v):
+                self.floor[key] = low = min(v, self.floor.get(key, v))
+                if v > max(120, 3 * low):
+                    self.now[side] = max(v, self.now.get(side, 0))
+        for side, v in self.now.items():
+            self.closest[side] = max(v, self.closest.get(side, 0))      # since someone cleared it
+        return self.now
+
+    @staticmethod
+    def words(sides):
+        return ", ".join(f"{k} ({'almost touching' if v > 1200 else 'very close' if v > 400 else 'close'})" for k, v in sides.items())
+
+
+class Floor:
+    """Which floor is free, because it drove there, and where something stood in the way, felt or sensed. In squares of 10 cm.
+
+    What it did since the last picture waits until the camera has had its say
+    about where that was. Things felt fade, as robots and toys move on.
+    """
+    CELL, FADE = .1, 900
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.free, self.felt, self.waiting = {}, {}, []
+
+    def drive(self, pose):
+        if not self.waiting or math.dist(self.waiting[-1][1][:2], pose[:2]) > .05 or self.waiting[-1][0] != "free":
+            self.waiting.append(("free", pose))
+
+    def feel(self, pose, side, gap=0, kind="hit"):
+        a = pose[2] + math.radians(Near.ANGLES.get(side, 0))
+        spot = pose[0] + (.19 + gap) * math.cos(a), pose[1] + (.19 + gap) * math.sin(a)
+        if not self.waiting or self.waiting[-1][0] != kind or math.dist(self.waiting[-1][1], spot) > .05:
+            self.waiting.append((kind, spot))
+
+    def settle(self, was=(0, 0, 0), now=(0, 0, 0)):
+        """The camera says it is at now, not at was. The error crept in along the way."""
+        turn, waiting, self.waiting = now[2] - was[2], self.waiting, []
+        if abs(turn) > math.radians(20) or math.dist(was[:2], now[:2]) > .4:
+            return                                      # it slipped somewhere: no telling where all this was
+        s, c, t = math.sin(turn), math.cos(turn), time.monotonic()
+        for i, (kind, p) in enumerate(waiting, 1):
+            dx, dy, part = p[0] - was[0], p[1] - was[1], i / len(waiting)
+            x = p[0] + part * (now[0] + dx * c - dy * s - p[0])
+            y = p[1] + part * (now[1] + dx * s + dy * c - p[1])
+            if kind != "free":
+                self.felt[self.cell(x, y)] = t, kind
+                continue
+            for i in range(-2, 3):
+                for j in range(-2, 3):
+                    if i * i + j * j < 3.5:             # as wide as the rover
+                        self.free[self.cell(x + i * self.CELL, y + j * self.CELL)] = t
+                        if i * i + j * j < 1.5:
+                            self.felt.pop(self.cell(x + i * self.CELL, y + j * self.CELL), None)
+        self.felt = {k: v for k, v in self.felt.items() if t - v[0] < self.FADE}
+
+    def cell(self, x, y):
+        return math.floor(x / self.CELL), math.floor(y / self.CELL)
+
+    def middle(self, cell):
+        return (cell[0] + .5) * self.CELL, (cell[1] + .5) * self.CELL
+
+    def around(self, pose):
+        """({direction: squares it drove over within 2.5 m}, {direction: (metres, kind)} of the nearest thing felt within 1.5 m)."""
+        free, felt = {}, {}
+        for cell in self.free:
+            b, d = Place.relative(pose, *self.middle(cell))
+            if .35 < d < 2.5:
+                free[direction(b)] = free.get(direction(b), 0) + 1
+        for cell, (_, kind) in self.felt.items():
+            b, d = Place.relative(pose, *self.middle(cell))
+            if d < 1.5 and (direction(b) not in felt or d < felt[direction(b)][0]):
+                felt[direction(b)] = d, kind
+        return free, felt
+
+
 VAGUE = re.compile(r"\b(objects?|things?|items?|shapes?|structures?|something)\W*$")       # "dark object" is nothing to go back to
 
 
@@ -182,12 +276,15 @@ class Known:
 
     def __init__(self, name, spot, away, now):
         self.names, self.spot, self.away = Counter(), spot, away
+        self.find, self.label = None, ""        # its number and name in the index of finds
         self.missed = 0           # times it should have been in the picture and was not
         self.saw(name, spot, away, now)
 
     @property
     def name(self):
         """What it was called most, by a real name if it ever had one."""
+        if self.label and not VAGUE.search(self.label):
+            return self.label
         return max(self.names, key=lambda n: (not VAGUE.search(n), self.names[n]))
 
     @property
@@ -222,6 +319,7 @@ class Place:
         self.landmarks = {}
         self.looks = deque(maxlen=40)       # poses pictures were judged from
         self.things = deque(maxlen=24)      # (name, floor points, time): what it boxed lately
+        self.floor = Floor()
         self.memory = []                    # Known things, kept for as long as it knows where it is itself
 
     def looked(self, pose):
@@ -238,17 +336,25 @@ class Place:
 
     def bump(self, pose, side, kind="bumped"):
         a = pose[2] + {"front-left": .6, "front-right": -.6}.get(side, 0)
+        self.floor.feel(pose, side)
         self.bumps.append((pose[0] + .2 * math.cos(a), pose[1] + .2 * math.sin(a), kind, time.monotonic()))
 
-    def see_things(self, fresh, pose=(0, 0, 0)):
-        """Add newly boxed things, seen from pose. A new sighting replaces older ones of the same thing."""
+    def see_things(self, fresh, pose=(0, 0, 0), finds=()):
+        """Add newly boxed things, seen from pose. A new sighting replaces older ones of the same thing.
+
+        finds: for each its number in the index, None if its photo is new. Returns the Known for each.
+        """
         def middle(points):
             return points[len(points) // 2]
         found, now = [], time.monotonic()
-        for name, points, _ in fresh:
+        for n, (name, points, _) in enumerate(fresh):
+            find = finds[n] if n < len(finds) else None
             spot, name = middle(points), name.strip().lower()
             away = math.dist(spot, pose[:2])
             fits = [(fit, i) for i, k in enumerate(self.memory) if k not in found and (fit := k.like(name, spot, away)) is not None]
+            # The same by its photo, and about there: that beats the name, and distances judged from afar are rough.
+            fits += [(math.dist(k.spot, spot) / 9, i) for i, k in enumerate(self.memory)
+                     if find and k.find == find and k not in found and math.dist(k.spot, spot) < 1 + .4 * max(away, k.away)]
             if fits:
                 found.append(self.memory[min(fits)[1]])
                 found[-1].saw(name, spot, away, now)
@@ -268,6 +374,7 @@ class Place:
         kept = [t for t in self.things if not any(math.dist(middle(t[1]), middle(f[1])) < .6 for f in fresh)]
         self.things.clear()
         self.things.extend(kept + fresh)
+        return found
 
     def first_on_the_way(self, start, angle, reach, skip=None, now=None, memory=12, half=.2, around=.3):
         """The first thing boxed in the last seconds that a straight drive would hit: (metres to it, name), or None.
@@ -303,9 +410,9 @@ class Place:
         return [(b, d, name) for name, (_, b, d) in sorted(near.items(), key=lambda i: i[1])[:8]]
 
     def known(self):
-        """The things worth a name on the map: [(name, x, y, seconds since it saw them)]."""
+        """The things worth a name on the map: [(name, x, y, seconds since it saw them, number in the index)]."""
         now = time.monotonic()
-        return [(k.name, round(k.spot[0], 2), round(k.spot[1], 2), round(now - k.seen)) for k in self.memory
+        return [(k.name, round(k.spot[0], 2), round(k.spot[1], 2), round(now - k.seen), k.find) for k in self.memory
                 if not VAGUE.search(k.name) and (k.times > 1 or now - k.seen < 120)]
 
     def landmark(self, name, x, y):
@@ -339,13 +446,9 @@ class Place:
 
     def describe(self, pose):
         lines = []
-        seen = {}
-        for x, y in self.trail[:-1]:
-            b, d = self.relative(pose, x, y)
-            if .35 < d < 2.5:
-                seen[direction(b)] = seen.get(direction(b), 0) + 1
+        seen, felt = self.floor.around(pose)
         order = ("ahead", "ahead-left", "left", "behind-left", "behind", "behind-right", "right", "ahead-right")
-        been = [k for k in order if seen.get(k, 0) >= 3]
+        been = [k for k in order if seen.get(k, 0) >= 12]
         if been:
             fresh = [k for k in order if k not in seen]
             lines.append("Already driven through: " + ", ".join(been) + "." +
@@ -356,8 +459,11 @@ class Place:
             text = f"{direction(b)} {d:.1f} m"
             if d < 1.5 and text not in near:
                 near.append(text)
+        sensed = [f"{k} {d:.1f} m" for k, (d, kind) in sorted(felt.items(), key=lambda i: i[1]) if kind == "sensed"]
         if near:
             lines.append("Invisible-to-you obstacles you hit nearby: " + "; ".join(near[:4]) + ".")
+        if sensed:
+            lines.append("Your touchless bumper sensed something there when you passed: " + "; ".join(sensed[:4]) + ".")
         here = [math.degrees(p[2] - pose[2]) for p in self.looks if math.dist(p[:2], pose[:2]) < .5]
         if len(here) > 1:
             done = {direction(b) for b in here}

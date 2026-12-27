@@ -120,6 +120,11 @@ def boxes(things):
     return [(t["label"].strip(), t["bbox_2d"]) for t in things if len(t["bbox_2d"]) == 4 and not NOT_IN_THE_WAY.search(t["label"])]
 
 
+def alike(a, b):
+    """Do two names share a word that says what it is?"""
+    return bool({*re.findall(r"[a-z]{3,}", a.lower())} & {*re.findall(r"[a-z]{3,}", b.lower())} - {"the", "and", "with", "large", "small"})
+
+
 def eyes(mission, robots=""):
     look = ("things: the 3 things standing on the floor that are nearest to you or in your path, nearest first, each with its bbox_2d, "
             "the box [x1, y1, x2, y2] tightly around all of it down to where it meets the floor. Say what each one is and its colour, like a person would. "

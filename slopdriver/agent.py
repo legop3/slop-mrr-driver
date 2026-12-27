@@ -15,6 +15,7 @@ from collections import Counter, deque
 from PIL import Image, ImageDraw, ImageStat
 
 from . import brain, photos
+from .finds import Finds
 from .geometry import Lens, detail, footprint, floor_scores, lens_scores, likeness, own_body, settled, upright_edges
 from .llm import LLM, partial
 from .mrr import MRR
@@ -22,7 +23,7 @@ from .pilot import Move, Pilot
 from .recorder import Recorder
 from .revisit import Views, features
 from .store import FREE_ROAM
-from .world import LIGHTS, Contacts, Odometry, Place, colour_name
+from .world import LIGHTS, VAGUE, Contacts, Near, Odometry, Place, colour_name
 
 log = logging.getLogger("agent")
 PUSH = .5                    # metres to shove something
@@ -42,7 +43,7 @@ class Agent:
         self.llm.http, self.llm.rec = http, self.rec
         self.mrr = MRR(store.settings, store.identity, http, self.event)
         self.mrr.rec = self.rec
-        self.odo, self.contacts, self.place = Odometry(), Contacts(), Place()
+        self.odo, self.contacts, self.place, self.near = Odometry(), Contacts(), Place(), Near()
         self.pilot = Pilot(self.odo, self.contacts, self.place, self.mrr.drive, self.mrr.blocked)
         self.pilot.near = self._near
         self.mrr.on_sensors = self._sensors
@@ -74,6 +75,7 @@ class Agent:
         self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
         self.tally = Counter(forward=0, bumps=0, refused=0)
         self.seconds = deque(maxlen=50)
+        self.finds = Finds(store.db, pathlib.Path(data_dir) / "finds")
         self.album, self.view = photos.Album(store.db, pathlib.Path(data_dir) / "photos"), None       # view = the picture it is deciding on
         self.taken = deque(maxlen=4)          # the photos it meant to take, not the ones that went along with chat
         self.epoch = 0                        # bumped whenever pending decisions become void
@@ -92,6 +94,10 @@ class Agent:
     def _sensors(self, s):
         self.odo.update(s)
         self.contacts.update(s, self.odo.travelled)
+        if not self.mrr.docked():
+            self.place.floor.drive(self.odo.pose)
+            for side, v in self.near.update(s).items():
+                self.place.floor.feel(self.odo.pose, side, .06 if v < 400 else .02, "sensed")
         self.place.step(self.odo.pose)
         self.rec.changes("sensors", s, pose=[round(v, 3) for v in self.odo.pose])
 
@@ -160,9 +166,11 @@ class Agent:
     def _locate(self, sight, pose):
         """Put the rover where the camera shows it is, when the wheels have it wrong."""
         if not sight:
+            self.place.floor.settle()
             return pose
         view, found = sight
         there = self.views.settle(view, pose, found)
+        self.place.floor.settle(pose, there)
         if found:
             off = math.degrees(there[2] - pose[2]), math.dist(there[:2], pose[:2])
             self.odo.shift(pose, there)
@@ -505,6 +513,7 @@ class Agent:
     def _new_place(self):
         self.odo.reset()
         self.contacts.__init__()
+        self.near.__init__()
         self.place.clear()
         self.views.clear()                  # another rover, another camera, another starting point
         self.fixes.clear()
@@ -653,14 +662,9 @@ class Agent:
             out.append(f"Your bumper is pressed on the {self.contacts.bump} RIGHT NOW: something is touching you. back_up first.")
         if self.contacts.cliff and not m.docked():
             out.append("A floor sensor sees a drop-off at your front edge. back_up first.")
-        near = {}
-        for side, key in LIGHTS:
-            v = m.sensors.get(key)
-            if type(v) in (int, float) and v > 250:
-                near[side] = max(v, near.get(side, 0))
-        if near:
-            out.append("Touchless bumper senses something very close: " +
-                       ", ".join(f"{k} ({'almost touching' if v > 1200 else 'near'})" for k, v in near.items()) + ".")
+        if self.near.now and not m.docked():
+            out.append("Without touching it, your bumper senses something within a few centimetres: " + Near.words(self.near.now) +
+                       ". There is no room to drive that way.")
         b = m.battery()
         battery = ""
         if b["percent"] is not None:
@@ -784,6 +788,8 @@ class Agent:
             lines.append("The overall goal you chose for yourself: " + self.purpose["goal"])
         if self.history:
             lines.append("Last thing you did: " + self.history[-1]["did"] + " -> " + self.history[-1]["result"])
+        if found := [f["name"] for f in self.finds.list() if not VAGUE.search(f["name"])]:
+            lines.append("Things you have seen in this building: " + ", ".join(list(dict.fromkeys(found))[:30]))
         if self.store.facts():
             lines.append("You remember: " + " | ".join(self.store.facts()))
         lines += ["Chat:"] + [("NEW " if c["new"] else "") + f"{c['name']}: {c['text']}" for c in self._chat()]
@@ -843,7 +849,7 @@ class Agent:
         jpeg, taken = self.view, _ = self.mrr.frame, self.mrr.frame_at
         pose = self.odo.at(taken - .15)
         pictures = [("", await asyncio.to_thread(resize, jpeg, 960, self.body))]
-        began, seen = time.monotonic(), None
+        began, seen, finds = time.monotonic(), None, None
         self.phase = "Thinking"
         self._show(pictures[0][1], taken)
         if not self.mrr.docked():
@@ -854,6 +860,7 @@ class Agent:
                 return
             pose = self._locate(await sight, pose)
             self._mark(seen)
+            finds = asyncio.create_task(asyncio.to_thread(self._look_up, pictures[0][1], brain.boxes(seen["things"])))
             actions = self.actions()            # it may have hit something meanwhile
             spot = self.place.landmarks.get(brain.GOAL)
             if spot and seen.get("goal_in_view") is False and math.dist(spot[:2], pose[:2]) < 1:
@@ -876,7 +883,7 @@ class Agent:
         if epoch != self.epoch:
             return
         self.place.looked(pose)
-        self._note_things(d, pose)
+        self._note_things(d, pose, finds and await finds)
         self.decision, self.decisions = {**d, "did": brain.describe_action(d), "options": actions, "seconds": round(took, 1)}, self.decisions + 1
         self.ai_text = text
         self._mark(seen, d)
@@ -950,12 +957,16 @@ class Agent:
         self.phase = {"go": "Driving", "turn": "Turning", "back": "Backing up"}[move.kind]
 
         doing = self.doing
+        self.near.closest.clear()
 
         async def finish():
             await move.done.wait()
             entry["result"] = self._outcome(move)
             if move.ok and d.get("short"):
                 entry["result"] += f"; stopped before {d['short']}, which was in the way"
+            close = {k: v for k, v in self.near.closest.items() if v > 400}
+            if move.kind == "go" and close and "bumped" not in entry["result"] and not move.push:
+                entry["result"] += "; your bumper sensed, without touching: " + Near.words(close)
             if move.kind == "go":
                 self.tally["forward"] += 1
                 self.tally["bumps"] += "bumped" in entry["result"]
@@ -1055,17 +1066,32 @@ class Agent:
         else:
             await self._other(d)
 
-    def _note_things(self, d, pose):
-        """Put the things it boxed on the floor plan, from where the picture was taken."""
+    def _look_up(self, picture, things):
+        """Find the things it boxed in its index, by their photos."""
+        return {tuple(box): f for (_, box), f in zip(things, self.finds.recognise(picture, things))} if not self.dark else {}
+
+    def _note_things(self, d, pose, finds=None):
+        """Put the things it boxed on the floor plan, from where the picture was taken, and in the index."""
         aspect = self._aspect()
         eye = pose[0] + CAMERA_AHEAD * math.cos(pose[2]), pose[1] + CAMERA_AHEAD * math.sin(pose[2])
-        fresh = []
+        fresh, photos = [], []
         for name, box in d["boxes"]:
             points = [(eye[0] + r * math.cos(angle_of(pose, b)), eye[1] + r * math.sin(angle_of(pose, b)))
                       for b, r in footprint(self.lens, [v / 1000 for v in box], aspect)]
             if points:
                 fresh.append((name or "something", points, time.monotonic()))
-        self.place.see_things(fresh, pose)
+                photos.append((finds or {}).get(tuple(box)))
+        known = self.place.see_things(fresh, pose, [f and f[2] for f in photos])
+        for (name, *_), f, k in zip(fresh, photos, known):
+            if not f or VAGUE.search(name):
+                continue
+            # A photo it does not know, of a thing that stands where a known one does and is called alike, shows another side of that.
+            number = f[2] or (k.find if k.find in self.finds.items and brain.alike(name, self.finds.name(k.find)) else None)
+            try:
+                k.find = self.finds.add(name, f[0], f[1], number, self.mrr.info.get("name") or self.mrr.rover or "", f[3])
+                k.label = self.finds.name(k.find)
+            except OSError as e:
+                self.event("error", text="Photo not saved: " + str(e)[:100])
 
     def _first_hit(self, pose, bearing, dist, touch=0):
         """What the rover would hit on the way to a spot seen from pose: (metres, name) or None."""
@@ -1383,7 +1409,8 @@ class Agent:
             "contacts": sorted(self.contacts.active), "stuck_sensors": sorted(self.contacts.stuck),
             "map": {"pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "trail": self.place.trail[-600:], "target": target,
                     "things": [(n, [(round(a, 2), round(b, 2)) for a, b in pts[::4]]) for n, pts, _ in self.place.things],
-                    "known": self.place.known(), "views": len(self.views.kept), "fixes": list(self.fixes)[-60:],
+                    "known": self.place.known(), "free": [v for c in self.place.floor.free for v in c], "felt": [(*self.place.floor.middle(c), k) for c, (_, k) in self.place.floor.felt.items()],
+                    "views": len(self.views.kept), "fixes": list(self.fixes)[-60:],
                     "bumps": [(round(b[0], 2), round(b[1], 2), b[2]) for b in self.place.bumps],
                     "landmarks": {k: (round(v[0], 2), round(v[1], 2)) for k, v in self.place.landmarks.items()}},
             "sensors": m.sensors, "robots": self._roster(), "tally": dict(self.tally),
@@ -1392,7 +1419,7 @@ class Agent:
             "llm": {"recent": [round(v, 1) for v in self.seconds], "state": self.llm.state, "detail": self.llm.detail, "progress": self.llm.progress, "model": self.llm.model,
                     **self.llm.last, "average": round(sum(self.seconds) / len(self.seconds), 2) if self.seconds else None},
             "chat": [{"name": v["name"], "text": v["text"], "mine": v["mine"]} for v in list(m.chat)[-30:]],
-            "facts": self.store.facts(40), "photos": self.album.count(), "events": list(self.events)[-90:],
+            "facts": self.store.facts(40), "photos": self.album.count(), "finds": sum(i["times"] > 1 for i in self.finds.items.values()), "events": list(self.events)[-90:],
         }
 
 
