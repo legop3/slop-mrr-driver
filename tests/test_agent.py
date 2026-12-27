@@ -765,3 +765,13 @@ def test_it_looks_back_at_its_goal_and_ends_it_when_reached(agent, monkeypatch):
     agent.purpose["reviewed"] -= 400
     asyncio.run(agent._review_goal())
     assert agent.purpose is None and said == ["That was the ceiling."] and "ceiling" in agent.store.get("past_goals")
+
+
+def test_things_stay_pinned_to_the_floor_in_the_live_picture(agent):
+    agent.mrr.frame, agent.mrr.frame_at = picture(), time.monotonic()
+    agent.place.things.append(("box", [(2, .2), (2, 0), (2, -.2)], time.monotonic()))
+    (name, left, right), = agent.now()["tags"]
+    assert name == "box" and left[0] < .5 < right[0] and .5 < left[1] < 1
+    agent.place.things.clear()
+    agent.place.things.append(("behind", [(-2, .2), (-2, -.2)], time.monotonic()))
+    assert agent.now()["tags"] == []

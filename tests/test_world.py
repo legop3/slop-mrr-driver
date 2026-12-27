@@ -121,3 +121,9 @@ def test_a_dark_object_is_only_told_once_it_has_a_name():
     assert p.recall((0, 0, 0), 65) == []
     p.see_things([("black office chair", [(-1.1, 0)], 0)], (0, 0, 0))
     assert [w for *_, w in p.recall((0, 0, 0), 65)] == ["black office chair"]
+
+
+def test_the_map_names_what_it_remembers():
+    p = Place()
+    p.see_things([("red couch", [(2, 0)], 0), ("object", [(1, 1)], 0)])
+    assert p.known() == [("red couch", 2, 0, 0)]

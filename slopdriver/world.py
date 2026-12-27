@@ -291,6 +291,12 @@ class Place:
                     near[k.name] = rank, b, d
         return [(b, d, name) for name, (_, b, d) in sorted(near.items(), key=lambda i: i[1])[:8]]
 
+    def known(self):
+        """The things worth a name on the map: [(name, x, y, seconds since it saw them)]."""
+        now = time.monotonic()
+        return [(k.name, round(k.spot[0], 2), round(k.spot[1], 2), round(now - k.seen)) for k in self.memory
+                if not VAGUE.search(k.name) and (k.times > 1 or now - k.seen < 120)]
+
     def landmark(self, name, x, y):
         name = name.strip().lower()[:40]
         if name:

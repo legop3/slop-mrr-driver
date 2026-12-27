@@ -50,7 +50,7 @@ class Agent:
         self.history = deque(maxlen=10)
         self.effort = Counter()               # since the mission began: actions, and what got in the way
         self.decision, self.decisions, self.ai_text = None, 0, ""
-        self.shown, self.pictures = {"id": 0, "taken": 0, "marks": [], "dot": None}, deque(maxlen=5)
+        self.shown, self.pictures = {"id": 0, "taken": 0, "marks": [], "dot": None, "ahead": True}, deque(maxlen=5)
         self.doing = None                     # the action being carried out, or the last one, and the picture it came from
         self.lens = Lens()
         self.lens_turns = deque(maxlen=12)
@@ -863,10 +863,10 @@ class Agent:
         self.doing = {"did": brain.describe_action(d), "plan": d["plan"], "picture": self.shown["id"], "at": time.monotonic(), "result": ""}
         await self._act(d, pose)
 
-    def _show(self, jpeg, taken=None):
-        """For the dashboard: the picture the model is looking at from now on."""
+    def _show(self, jpeg, taken=None, ahead=True):
+        """For the dashboard: the picture the model is looking at from now on. ahead: it shows what the live camera shows."""
         self.llm.calls.clear()
-        self.shown = {"id": self.shown["id"] + 1, "taken": taken or time.monotonic(), "marks": [], "dot": None}
+        self.shown = {"id": self.shown["id"] + 1, "taken": taken or time.monotonic(), "marks": [], "dot": None, "ahead": ahead}
         self.pictures.append((self.shown["id"], jpeg))
 
     def _mark(self, seen, d=None):
@@ -1107,7 +1107,7 @@ class Agent:
                 picture = self.mrr.frame
                 await self._tilt()
                 picture = await asyncio.to_thread(resize, picture, 960)
-                self._show(picture)
+                self._show(picture, ahead=False)
                 saw = json.loads(await self.llm.see(brain.LOOK_UP, brain.LOOK_UP_ASK, [("", picture)],
                                                     brain.LOOK_UP_SCHEMA, 90, .2))["saw"]
                 self.sights.append(saw)
@@ -1286,8 +1286,9 @@ class Agent:
         doing = self.doing and {**self.doing, "at": round(t - self.doing["at"], 1)}
         return {
             "phase": self.phase, "problem": self.problem, "rev": [self.decisions, self.events[-1]["ts"] if self.events else 0, m.chat_seq],
-            "shown": {"id": shown["id"], "age": round(t - shown["taken"], 1), "marks": marks, "dot": shown["dot"]}, "calls": calls,
-            "doing": doing, "move": self._progress(move), "aim": self._aim(move),
+            "shown": {"id": shown["id"], "age": round(t - shown["taken"], 1), "marks": marks, "dot": shown["dot"], "ahead": shown["ahead"]}, "calls": calls,
+            "doing": doing, "move": self._progress(move), "aim": self._aim(move), "tags": self._tags(),
+            "pose": [round(v, 3) for v in self.odo.pose], "target": move.target if move and move.kind == "go" else None,
             "media": m.media if m.connected else "off", "frame_age": round(t - m.frame_at, 1) if m.frame and m.connected else None,
         }
 
@@ -1314,10 +1315,30 @@ class Agent:
             spots = [(-math.sin(a), up, math.cos(a)) for up in (.25, 0, -.25)]
         else:
             dx, dy = move.target[0] - x, move.target[1] - y
-            ahead, left = dx * math.cos(h) + dy * math.sin(h), dy * math.cos(h) - dx * math.sin(h)
-            spots = [(-left * i / 12, -self.lens.height, ahead * i / 12 - CAMERA_AHEAD) for i in range(1, 13)]
-        points = [self.lens.pixels(*s, self._aspect()) for s in spots if s[2] > .02]
+            return [q for i in range(1, 13) if (q := self._on_screen(x + dx * i / 12, y + dy * i / 12))]
+        points = [self.lens.pixels(*s, self._aspect()) for s in spots]
         return [(round(float(u), 3), round(float(v), 3)) for u, v in points]
+
+    def _on_screen(self, x, y):
+        """Where a spot on the floor is in the live picture (0..1), or None if it is behind the camera."""
+        px, py, h = self.odo.at(self.mrr.frame_at - .15)
+        dx, dy = x - px, y - py
+        ahead, left = dx * math.cos(h) + dy * math.sin(h) - CAMERA_AHEAD, dy * math.cos(h) - dx * math.sin(h)
+        if ahead < .02:
+            return None
+        u, v = self.lens.pixels(-left, -self.lens.height, ahead, self._aspect())
+        return round(float(u), 3), round(float(v), 3)
+
+    def _tags(self):
+        """The things it boxed lately, pinned to the floor in the live picture: [name, left end, right end]."""
+        if not self.mrr.frame:
+            return []
+        t, tags = time.monotonic(), []
+        for name, points, seen in list(self.place.things):
+            ends = [self._on_screen(*points[i]) for i in (0, -1)] if t - seen < 12 else [None]
+            if all(ends) and max(ends[0][0], ends[1][0]) > .03 and min(ends[0][0], ends[1][0]) < .97:
+                tags.append([name, *ends])
+        return tags
 
     def status(self):
         m, c = self.mrr, self.cfg
@@ -1335,6 +1356,7 @@ class Agent:
             "contacts": sorted(self.contacts.active), "stuck_sensors": sorted(self.contacts.stuck),
             "map": {"pose": [round(x, 2), round(y, 2), round(math.degrees(h), 1)], "trail": self.place.trail[-600:], "target": target,
                     "things": [(n, [(round(a, 2), round(b, 2)) for a, b in pts[::4]]) for n, pts, _ in self.place.things],
+                    "known": self.place.known(),
                     "bumps": [(round(b[0], 2), round(b[1], 2), b[2]) for b in self.place.bumps],
                     "landmarks": {k: (round(v[0], 2), round(v[1], 2)) for k, v in self.place.landmarks.items()}},
             "sensors": m.sensors, "robots": self._roster(), "tally": dict(self.tally),
@@ -1343,7 +1365,7 @@ class Agent:
             "llm": {"recent": [round(v, 1) for v in self.seconds], "state": self.llm.state, "detail": self.llm.detail, "progress": self.llm.progress, "model": self.llm.model,
                     **self.llm.last, "average": round(sum(self.seconds) / len(self.seconds), 2) if self.seconds else None},
             "chat": [{"name": v["name"], "text": v["text"], "mine": v["mine"]} for v in list(m.chat)[-30:]],
-            "facts": self.store.facts(40), "photos": self.album.count(), "around": [] if m.docked() or not m.rover else [(round(b), round(d, 1), w) for b, d, w in self.place.recall((x, y, h), 0)], "events": list(self.events)[-90:],
+            "facts": self.store.facts(40), "photos": self.album.count(), "events": list(self.events)[-90:],
         }
 
 

@@ -8,20 +8,28 @@ button.on{border-color:var(--go);color:var(--go)}#stop{background:var(--stop);bo
 header{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--head);border-bottom:1px solid var(--line);flex-wrap:wrap}
 h1{font-size:14px;margin:0;white-space:nowrap}#phase{flex:1;min-width:180px;color:var(--go);font-family:var(--mono)}#phase.bad{color:var(--warn)}
 #tiles{display:flex;gap:16px;font-family:var(--mono);font-variant-numeric:tabular-nums;margin-right:8px;flex-wrap:wrap}#tiles div{white-space:nowrap}#tiles span{color:var(--dim);margin-right:5px}
-main{flex:1;min-height:0;display:grid;gap:6px;padding:6px;grid-template-columns:minmax(0,2.3fr) minmax(300px,1fr)}
+main{flex:1;min-height:0;display:grid;gap:6px;padding:6px;grid-template-columns:minmax(0,3fr) minmax(290px,1fr)}
 .col{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
 section{background:var(--card);border:1px solid var(--line);border-radius:5px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
 h2{font-size:11px;font-weight:600;color:var(--dim);margin:0;padding:4px 9px;background:var(--head);border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;min-height:27px}
 .body{padding:8px 9px;overflow:auto;min-height:0;flex:1;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#3a444b transparent}
 .cam{flex:1;min-height:0;min-width:0;container-type:size;display:grid;place-items:center;background:#000}
 .view{position:relative;--ar:1.3333;aspect-ratio:var(--ar);width:min(100cqw,calc(100cqh*var(--ar)))}.view>img,.view>canvas,.view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
-#aim{fill:none;stroke:var(--go);stroke-width:4;stroke-linecap:round;overflow:hidden}#aim *{vector-effect:non-scaling-stroke}
+#aim{fill:none;stroke:var(--go);stroke-width:5;stroke-linecap:round;overflow:hidden}#aim *{vector-effect:non-scaling-stroke}#aim .t{stroke:var(--warn);stroke-width:3}
+.view{overflow:hidden;outline:2px solid var(--line);outline-offset:-2px;transition:outline-color .3s}.view.think{outline-color:var(--info)}.view.act{outline-color:var(--go)}
+/* The still it thinks about lies over the live video in cold blue: whatever moves meanwhile shows in colour. */
+#img{opacity:0;filter:grayscale(1) sepia(1) hue-rotate(165deg) saturate(2.4) brightness(.95);transition:opacity .6s}.think #img{opacity:.62;transition:opacity .15s}.think.apart #img,.think.old #img{opacity:1;filter:none}
+#marks,#dot{opacity:0;transition:opacity .6s}.think #marks,.think #dot{opacity:1;transition:none}.think #tags,.think.apart #aim{display:none}
+.view.think::after{content:"";position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:snap .35s ease-out}@keyframes snap{from{opacity:.5}}
+#tags span{position:absolute;transform:translate(-50%,3px);background:#000b;color:var(--warn);font-size:11px;line-height:1.35;padding:0 4px;border-radius:2px;white-space:nowrap}
+#badge{position:absolute;left:8px;top:8px;display:flex;gap:6px;font-size:12px;font-weight:600}#badge span{background:#000b;border-radius:3px;padding:2px 8px}#badge span:empty{display:none}#blive{color:var(--go)}#blive.bad{color:var(--warn)}#bpic{color:var(--info)}
+#hud{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:min(80%,440px);background:#000b;border-radius:5px;padding:6px 12px 8px;font-weight:600;text-align:center}#hud[hidden]{display:none}
 #bar{height:8px;background:#222a2f;border-radius:4px;margin:5px 0 4px;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--go)}
-#model.busy{border-color:var(--info)}#pair{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+#model.busy{border-color:var(--info)}#pair{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.9fr) minmax(250px,1fr)}
 #steps{display:flex;gap:4px;padding:8px}.step{flex:1;border:1px solid var(--line);border-radius:4px;padding:5px 10px;color:var(--dim);min-width:0}.step b{display:block;font-size:14px;font-weight:650}.step span{font-family:var(--mono);font-size:12px;white-space:nowrap}
-.step.on{border-color:var(--info);background:#12222e;color:var(--info)}.step.ok b{color:var(--ink)}#pair.old .cam{opacity:.35}#lview.old{opacity:.25}
+.step.on{border-color:var(--info);background:#12222e;color:var(--info)}.step.ok b{color:var(--ink)}.view.old #lcam{opacity:.25}
 .side{display:flex;flex-direction:column;min-height:0}.say{font-size:16px;padding:4px 14px 10px}.say p{margin:0 0 12px}.say small{display:block;color:var(--dim);font-size:12px}.say .do{font-size:21px;font-weight:650;color:var(--go)}
-.caret::after{content:"";display:inline-block;width:7px;height:13px;margin-left:3px;background:var(--info);vertical-align:-2px;animation:b 1s steps(2) infinite}@keyframes b{50%{opacity:0}}@media(prefers-reduced-motion:reduce){.caret::after{animation:none}}
+.caret::after{content:"";display:inline-block;width:7px;height:13px;margin-left:3px;background:var(--info);vertical-align:-2px;animation:b 1s steps(2) infinite}@keyframes b{50%{opacity:0}}@media(prefers-reduced-motion:reduce){.caret::after,.view.think::after{animation:none}}
 #dot{position:absolute;width:26px;height:26px;margin:-13px;border:3px solid var(--go);border-radius:50%;box-shadow:0 0 0 2px #000a;display:none}
 .box{position:absolute;border:2px solid var(--warn);border-radius:2px;pointer-events:none}.box.goal{border-color:var(--info)}.box span{position:absolute;left:0;top:0;background:#000c;color:#fff;font-size:11px;line-height:1.35;padding:0 4px;white-space:nowrap}
 time{font-family:var(--mono);font-size:12px}
@@ -30,25 +38,23 @@ time{font-family:var(--mono);font-size:12px}
 a{color:var(--info)}#chat p{margin:0 0 3px}#chat b{color:var(--info)}#chat .me b{color:var(--go)}
 form.row{display:flex;gap:6px;padding:6px 9px;border-top:1px solid var(--line)}.row input{flex:1;min-width:0}
 #pbox{width:min(1500px,96vw);height:92vh}#album{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:12px}#album figure{margin:0}#album img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block;background:#000}#album figcaption{padding:5px 2px}
-#around{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:1px 12px}#around span:nth-child(3n){color:var(--ink)}
+#mapbox{flex:1;min-height:0;position:relative}#map{position:absolute;inset:0;width:100%;height:100%}#key{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:4px 9px;color:var(--dim);font-size:11px;border-top:1px solid var(--line)}#key i{width:9px;height:9px;border-radius:2px;margin-left:8px}#key i:first-child{margin-left:0}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;width:min(620px,94vw);max-height:90vh;padding:16px}dialog::backdrop{background:#000a}
 label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label select{color:var(--ink)}label.check{display:flex;align-items:center;gap:8px}
-@media(max-width:900px){html,body{height:auto}main{display:block}.col{margin-bottom:6px}section{max-height:70vh;flex:none!important}.cam{flex:none!important;height:auto!important;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#live,#model{max-height:none}}
+@media(max-width:900px){html,body{height:auto}main{display:block}.col{margin-bottom:6px}section{max-height:70vh;flex:none!important}.cam{flex:none!important;height:auto!important;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#mapbox{flex:none;height:300px}#model{max-height:none}}
 </style>
 <header><h1 id="title">SlopDriver</h1><div id="phase" role="status">Loading</div><div id="tiles"></div>
 <button id="drive">Drive</button><button id="observe">Observe only</button><button id="photos">Photos</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
 <main>
 <div class="col">
- <section id="model" style="flex:2.6"><h2 id="mnote"></h2><div id="steps"></div>
-  <div id="pair"><div class="cam"><div class="view" id="view"><img id="img" alt="The picture the model is thinking about"><div id="marks"></div><div id="dot"></div></div></div>
-  <div class="side"><div class="body say"><div id="says"></div><div id="doing" hidden><p><small id="dwhat"></small><span id="dtext"></span></p><div id="bar"><i></i></div></div></div></div></div></section>
+ <section id="model" style="flex:4"><h2 id="mnote"></h2><div id="steps"></div>
+  <div id="pair"><div class="cam"><div class="view" id="view"><canvas id="lcam" aria-label="Live camera"></canvas><img id="img" alt="The picture the model is thinking about"><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg><div id="tags"></div><div id="marks"></div><div id="dot"></div><div id="badge"><span id="blive"></span><span id="bpic"></span></div><div id="hud" hidden><span id="htext"></span><div id="bar"><i></i></div></div></div></div>
+  <div class="side"><div class="body say"><div id="says"></div><div id="doing" hidden><p><small id="dwhat"></small><span id="dtext"></span></p></div></div></div></div></section>
  <section style="flex:1"><h2>Before this</h2><div class="body"><ul id="thoughts"></ul></div></section>
 </div>
 <div class="col">
- <section id="live" style="flex:none"><h2>Live camera<span id="camnote" class="dim"></span></h2>
-  <div class="cam" style="flex:none;height:min(30vh,24vw)"><div class="view" id="lview"><canvas id="lcam"></canvas><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div></div></section>
  <section style="flex:none"><h2>Goal</h2><div class="body" id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Give it a mission (empty = its own goals)" aria-label="Mission"><button>Set</button><button type="button" id="newgoal" title="Drop its own goal and let it pick another">New goal</button></form></section>
- <section style="flex:none;max-height:24%"><h2>Remembers around it</h2><div class="body"><div id="around" class="dim"></div></div></section>
+ <section style="flex:1.5"><h2>Map, one square is a metre</h2><div id="mapbox"><canvas id="map" role="img" aria-label="Where it has driven and what it remembers"></canvas></div><div id="key"><i style="background:var(--go)"></i>driven<i style="background:var(--warn)"></i>remembered<i style="background:var(--stop)"></i>bumped<i style="background:var(--info)"></i>in view</div></section>
  <section style="flex:1"><h2>Chat</h2><div class="body" id="chat"></div><form class="row" id="cform"><input id="ctext" maxlength="300" placeholder="Send as the bot" aria-label="Chat message"><button>Send</button></form></section>
 </div>
 </main>
@@ -72,7 +78,7 @@ function render(){const s=S,b=s.battery;
  if(s.mission)g.append(el('b',s.mission),el('div',s.mission_by?'Mission from '+s.mission_by:'Mission from you','dim'));
  if(p)g.append(el('b','Its own goal: '+p.goal),el('div','Why: '+p.why,'dim'));else if(!s.mission)g.append('Free roam: '+s.free_roam);
  put($('photos'),'Photos ('+s.photos+')');
- list($('around'),s.around.length?s.around.flatMap(([b,d,w])=>[Math.abs(b)<10?'ahead':Math.abs(b)>170?'behind':Math.abs(b)+'° '+(b>0?'left':'right'),d+' m',w]):['nothing yet'],t=>el('span',t));
+ drawMap();
  const c=$('chat'),low=c.scrollHeight-c.scrollTop-c.clientHeight<40;list(c,s.chat,m=>{const p=el('p',null,m.mine?'me':'');p.append(el('b',m.name+' '),...m.text.split(/(https?:\/\/\S+)/).map(t=>{if(!/^https?:/.test(t))return t;const a=el('a',t.replace(/^https?:\/\/([^/]+).*?([^/?]*)(\?.*)?$/,'$1/…/$2'));a.href=t;a.target='_blank';a.rel='noreferrer noopener';return a}));return p});if(low)c.scrollTop=c.scrollHeight;
  if(N)renderNow()}
 // Many times a second: what the wheels and the model are doing right now.
@@ -85,8 +91,14 @@ const ACT={go:'Drive',turn:'Turn',back:'Back up'};
 function renderNow(){const n=N,d=n.doing,m=n.move,last=n.calls[n.calls.length-1],busy=!!last&&last.stage!=='done',about=!last||last.picture||!busy;
  const c=n.calls.filter(q=>q.picture===about),mine=d&&d.picture===n.shown.id,acting=!busy&&mine&&(m||!d.result),off=/^(Stopped|Connecting|Waiting|Model|Not a|Set the)/.test(n.phase);
  put($('phase'),n.phase+(S&&S.llm.progress!=null?' '+S.llm.progress+'%':'')+(n.problem?' | '+n.problem:''));$('phase').className=n.problem?'bad':'';
- const stale=n.frame_age==null||n.frame_age>3;put($('camnote'),n.frame_age==null?'off':n.frame_age>1?'picture is '+n.frame_age.toFixed(1)+' s old':'');$('lview').className=stale?'view old':'view';
- const a=n.aim,key=JSON.stringify(a);if($('aim').dataset.k!==key){$('aim').dataset.k=key;const p=a.map(q=>q.join(',')).join(' '),e=a[a.length-1];$('aim').innerHTML=a.length?`<polyline points="${p}"/>`+(m&&m.kind==='go'?`<path d="M${e[0]} ${e[1]}h.0001" stroke-width="14"/>`:''):''}
+ const stale=n.frame_age==null||n.frame_age>3,think=busy&&about&&loaded===n.shown.id;
+ put($('blive'),n.frame_age==null?'Camera off':n.frame_age>1?'Camera picture is '+n.frame_age.toFixed(1)+' s old':'Live');$('blive').className=n.frame_age==null||n.frame_age>1?'bad':'';
+ put($('bpic'),think?(n.shown.ahead?'+ picture #'+n.shown.id+' it is thinking about':'Picture #'+n.shown.id+', looking up'):'');
+ $('view').className='view'+(think?' think':acting?' act':'')+(think&&!n.shown.ahead?' apart':'')+(stale?' old':'');
+ const a=n.aim,tags=think||stale?[]:n.tags,key=JSON.stringify([a,tags]);if($('aim').dataset.k!==key){$('aim').dataset.k=key;const p=a.map(q=>q.join(',')).join(' '),e=a[a.length-1];
+  $('aim').innerHTML=tags.map(t=>`<path class="t" d="M${t[1]}L${t[2]}"/>`).join('')+(a.length?`<polyline points="${p}"/>`+(m&&m.kind==='go'?`<path d="M${e[0]} ${e[1]}h.0001" stroke-width="16"/>`:''):'');
+  $('tags').replaceChildren(...tags.map(t=>{const q=el('span',t[0]);q.style.left=Math.max(4,Math.min(96,(t[1][0]+t[2][0])*50))+'%';q.style.top=Math.min(95,Math.max(t[1][1],t[2][1])*100)+'%';return q}))}
+ $('hud').hidden=!m;if(m){put($('htext'),(mine?d.did.replace('_',' '):ACT[m.kind])+' · '+m.left+m.unit+' of '+m.whole+m.unit+' to go');$('bar').firstChild.style.width=m.whole?Math.max(0,Math.min(100,100*(1-m.left/m.whole)))+'%':'0'}
  // One round: picture, look, decide, move.
  const next=!off&&!busy&&!acting,T=q=>q.toFixed(1)+' s',steps=[];
  steps.push(['Picture',off?'':next?'taking the next one':'#'+n.shown.id+', '+T(n.shown.age)+' ago',next?'on':n.shown.id&&!off?'ok':'']);
@@ -94,20 +106,42 @@ function renderNow(){const n=N,d=n.doing,m=n.move,last=n.calls[n.calls.length-1]
  for(const k of names){const q=c.find(x=>x.call===k);steps.push([k[0].toUpperCase()+k.slice(1),q?T(q.seconds)+(q.stage==='reading'?', reading':q.stage==='writing'?', writing':''):'',q?q.stage==='done'?'ok':'on':''])}
  if(about&&names.includes('decide'))steps.push([mine&&m?ACT[m.kind]:'Move',acting?(m?m.left+m.unit+' to go':'doing it'):mine&&d.result?'done':'',acting?'on':mine&&d.result?'ok':'']);
  list($('steps'),steps,([k,t,x])=>{const e=el('div',null,'step '+x);e.append(el('b',k),el('span',t||'\u00a0'));return e});
- $('model').className=busy||acting?'busy':'';$('pair').className=next||off||!about?'old':'';
- put($('mnote'),off?n.phase:busy?(about?'Thinking about this picture. The rover stands still.':'Thinking, not about a picture'):acting?'Acting on what it decided from this picture':'Done with this picture');
+ $('model').className=busy||acting?'busy':'';
+ put($('mnote'),off?n.phase:busy?(about?'Standing still and thinking. Blue is the picture it thinks about, over the live video; anything that moves meanwhile shows through.':'Thinking, not about a picture'):acting?'Acting on what it decided. The video is live, the labels are the things it saw.':'Live, taking the next picture');
  if(n.shown.id&&n.shown.id!==wanted){wanted=n.shown.id;$('img').src='/api/seen.jpg?id='+wanted}
  drawMarks(loaded===n.shown.id?n.shown:{marks:[],dot:null});
  const box=$('says').parentNode,low=box.scrollHeight-box.scrollTop-box.clientHeight<30;
  list($('says'),[...c.flatMap(lines).map(q=>q[2]&&mine?[q[0],d.did.replace('_',' '),q[2]]:q),busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});
- $('doing').hidden=busy||!mine;if(mine){const r=m?'':d.result;put($('dwhat'),m||!r?'Doing it now':'What came of it');put($('dtext'),m?`${m.left}${m.unit} of ${m.whole}${m.unit} to go`:r);$('dtext').className=/not driven|bumped|failed|stuck|could not|not finished/.test(r)?'bad':'';
-  $('bar').hidden=!m;$('bar').firstChild.style.width=m&&m.whole?Math.max(0,Math.min(100,100*(1-m.left/m.whole)))+'%':'0'}
+ $('doing').hidden=busy||!mine||!!m;if(mine){const r=d.result;put($('dwhat'),r?'What came of it':'Doing it now');put($('dtext'),r);$('dtext').className=/not driven|bumped|failed|stuck|could not|not finished/.test(r)?'bad':'';}
  if(low)box.scrollTop=box.scrollHeight}
-$('img').onload=e=>{loaded=+new URL(e.target.src).searchParams.get('id');$('view').style.setProperty('--ar',e.target.naturalWidth/e.target.naturalHeight);if(N)renderNow()};
-let painting=false;async function paint(data){if(painting)return;painting=true;try{const b=await createImageBitmap(new Blob([data],{type:'image/jpeg'})),c=$('lcam');if(c.width!==b.width||c.height!==b.height){c.width=b.width;c.height=b.height;$('lview').style.setProperty('--ar',b.width/b.height)}c.getContext('2d').drawImage(b,0,0);b.close()}catch(e){console.error(e)}painting=false}
+$('img').onload=e=>{loaded=+new URL(e.target.src).searchParams.get('id');if(N)renderNow()};
+let painting=false;async function paint(data){if(painting)return;painting=true;try{const b=await createImageBitmap(new Blob([data],{type:'image/jpeg'})),c=$('lcam');if(c.width!==b.width||c.height!==b.height){c.width=b.width;c.height=b.height;$('view').style.setProperty('--ar',b.width/b.height)}c.getContext('2d').drawImage(b,0,0);b.close()}catch(e){console.error(e)}painting=false}
 function connect(){const w=new WebSocket(location.href.replace(/^http/,'ws').replace(/[?#].*/,'').replace(/\/$/,'')+'/api/live');w.binaryType='arraybuffer';let rev='';
- w.onmessage=e=>{if(typeof e.data!=='string')return paint(e.data);N=JSON.parse(e.data);renderNow();const r=JSON.stringify(N.rev);if(r!==rev){rev=r;tick()}};
+ w.onmessage=e=>{if(typeof e.data!=='string')return paint(e.data);N=JSON.parse(e.data);renderNow();mapSoon();const r=JSON.stringify(N.rev);if(r!==rev){rev=r;tick()}};
  w.onclose=()=>{put($('phase'),'Lost contact with the driver, reconnecting');$('phase').className='bad';setTimeout(connect,1000)}}
+// North stays up, so the map holds still while the rover turns on it.
+let view=null;
+function drawMap(){const c=$('map'),W=c.clientWidth,H=c.clientHeight,q=devicePixelRatio||1;if(!S||!N||!W||!H)return;
+ if(c.width!==Math.round(W*q)||c.height!==Math.round(H*q)){c.width=Math.round(W*q);c.height=Math.round(H*q)}
+ const g=c.getContext('2d'),m=S.map,[px,py,h]=N.pose,known=m.known.filter(k=>Math.hypot(k[1]-px,k[2]-py)<9);g.setTransform(q,0,0,q,0,0);g.clearRect(0,0,W,H);g.font='11px system-ui,sans-serif';g.textBaseline='middle';
+ const pts=[...m.trail,[px,py],...m.bumps,...known.map(k=>[k[1],k[2]]),...Object.values(m.landmarks)],xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+ const goal=[Math.min((W-70)/Math.max(3,y1-y0),(H-40)/Math.max(3,x1-x0)),(x0+x1)/2,(y0+y1)/2];view=view?view.map((v,i)=>v+(goal[i]-v)*.2):goal;
+ const[k,cx,cy]=view,P=(x,y)=>[W/2-(y-cy)*k,H/2-(x-cx)*k],path=a=>{g.beginPath();a.forEach((p,i)=>g[i?'lineTo':'moveTo'](...P(...p)))};
+ g.strokeStyle='#ffffff10';g.lineWidth=1;g.beginPath();const nx=Math.ceil(H/k/2)+1,ny=Math.ceil(W/k/2)+1;
+ for(let i=-ny;i<=ny;i++){const[a]=P(0,Math.round(cy)+i);g.moveTo(a,0);g.lineTo(a,H)}for(let i=-nx;i<=nx;i++){const[,b]=P(Math.round(cx)+i,0);g.moveTo(0,b);g.lineTo(W,b)}g.stroke();
+ const[a,z]=P(px,py),up=-Math.PI/2-h,half=Math.min(S.lens.hfov,170)*Math.PI/360,R=Math.min(2.5*k,150),glow=g.createRadialGradient(a,z,0,a,z,R);
+ glow.addColorStop(0,'#62b6f055');glow.addColorStop(1,'#62b6f000');g.fillStyle=glow;g.beginPath();g.moveTo(a,z);g.arc(a,z,R,up-half,up+half);g.fill();
+ g.lineJoin='round';g.lineWidth=2;const T=m.trail,n=T.length,part=Math.max(20,Math.ceil(n/8));for(let i=0;i<n;i+=part){g.strokeStyle=`rgba(95,208,138,${.25+.6*Math.min(1,(i+part)/n)})`;path(T.slice(i,i+part+1));g.stroke()}
+ g.strokeStyle='#f0b45a';g.lineWidth=3;for(const t of m.things){path(t[1]);g.stroke()}
+ g.strokeStyle='#e5615a';g.lineWidth=2;for(const b of m.bumps){const[u,v]=P(b[0],b[1]);g.beginPath();g.moveTo(u-4,v-4);g.lineTo(u+4,v+4);g.moveTo(u+4,v-4);g.lineTo(u-4,v+4);g.stroke()}
+ // The nearest and newest get their name first; one that would cover another stays a dot.
+ const taken=[[a-12,z-12,a+12,z+12]],name=(t,u,v,col)=>{const w=g.measureText(t).width;for(const[x,y]of[[u+7,v],[u-7-w,v],[u-w/2,v-12],[u-w/2,v+12]]){const r=[x-2,y-7,x+w+2,y+7];if(r[0]<0||r[2]>W||r[1]<0||r[3]>H||taken.some(o=>r[0]<o[2]&&r[2]>o[0]&&r[1]<o[3]&&r[3]>o[1]))continue;taken.push(r);g.fillStyle='#14181bcc';g.fillRect(r[0],r[1],w+4,14);g.fillStyle=col;g.fillText(t,x,y);return}};
+ for(const[t,p]of Object.entries(m.landmarks)){const[u,v]=P(...p);g.fillStyle='#e3e8eb';g.fillRect(u-3,v-3,6,6);name(t,u,v,'#e3e8eb')}
+ known.sort((p,r)=>Math.hypot(p[1]-px,p[2]-py)+p[3]/60-Math.hypot(r[1]-px,r[2]-py)-r[3]/60);
+ for(const[t,x,y,age]of known){const[u,v]=P(x,y),f=age<60?'':age<600?'bb':'77';g.fillStyle='#f0b45a'+f;g.beginPath();g.arc(u,v,3.5,0,7);g.fill();name(t,u,v,'#e3e8eb'+f)}
+ if(N.target){const t=P(...N.target);g.strokeStyle='#5fd08a';g.setLineDash([5,4]);g.beginPath();g.moveTo(a,z);g.lineTo(...t);g.stroke();g.setLineDash([]);g.beginPath();g.arc(...t,6,0,7);g.stroke()}
+ const w=Math.max(8,.17*k);g.fillStyle='#e3e8eb';g.beginPath();g.arc(a,z,w,0,7);g.fill();g.strokeStyle='#0d1012';g.lineWidth=3;g.beginPath();g.moveTo(a,z);g.lineTo(a+Math.cos(up)*w,z+Math.sin(up)*w);g.stroke()}
+let queued=false;const mapSoon=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;drawMap()})}};
 function drawMarks({marks,dot}){$('dot').style.display=dot?'block':'none';if(dot){$('dot').style.left=dot[0]/10+'%';$('dot').style.top=dot[1]/10+'%'}
  list($('marks'),marks,([n,b,c])=>{const e=el('div',null,'box '+c);e.style.cssText=`left:${Math.min(b[0],b[2])/10}%;top:${Math.min(b[1],b[3])/10}%;width:${Math.abs(b[2]-b[0])/10}%;height:${Math.abs(b[3]-b[1])/10}%`;e.append(el('span',n));return e})}
 async function tick(){try{const r=await fetch('/api/state');S=await r.json();render()}catch(e){console.error(e)}}
