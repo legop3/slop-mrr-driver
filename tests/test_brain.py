@@ -103,9 +103,9 @@ def test_looking_knows_nothing_of_the_past_and_deciding_lists_nothing():
 
 
 def test_turn_to_offers_only_what_it_remembers():
-    around = [(90.0, "metal stairs"), (-140.0, "a couch")]
+    around = [(90.0, 1.5, "metal stairs"), (-140.0, 3, "a couch")]
     o = brain.schema(["turn_to"], around=around)["anyOf"][0]["properties"]
     assert o["what"]["enum"] == ["metal stairs", "a couch"]
     text = brain.situation(mission="", name="L", history=[], chat=[], sensors=[], place=[], battery="", around=around)
-    assert "90 degrees left: metal stairs" in text and "140 degrees right: a couch" in text
+    assert "90 degrees left: metal stairs (1.5 m)" in text and "140 degrees right: a couch (3.0 m)" in text
     assert brain.parse('{"plan": "p", "act": "turn_to", "what": "a couch"}', ["turn_to"])["what"] == "a couch"

@@ -35,6 +35,7 @@ The model gets the current camera picture and a short plain-text description of 
 | `look_up` | Tilts the camera up, describes what is there, and levels it again |
 | `laser` | Points its laser straight ahead for 4 seconds |
 | `note` | Writes a lasting fact in its notebook, which it keeps across restarts |
+| `take_photo` | Keeps the picture in its album with a caption, and shows it in chat |
 | `mark`, `return_to` | Names the spot it is on; turns toward a place it knows |
 | `new_goal` | Chooses another overall goal |
 | `honk`, `tune`, `dance` | Horn, a melody it makes up, a wiggle on the spot |

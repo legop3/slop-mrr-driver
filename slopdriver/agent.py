@@ -71,6 +71,7 @@ class Agent:
         self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
         self.tally = Counter(forward=0, bumps=0, refused=0)
         self.seconds = deque(maxlen=50)
+        self.album, self.view = photos.Album(store.db, pathlib.Path(data_dir) / "photos"), None       # view = the picture it is deciding on
         self.epoch = 0                        # bumped whenever pending decisions become void
         self.tasks, self.camera_task = [], None
 
@@ -451,7 +452,7 @@ class Agent:
 
     def _tools(self):
         """Extras this rover and server have, and how many seconds each rests after use."""
-        m, tools = self.mrr, {"note": 120, "mark": 300, "dance": 400}
+        m, tools = self.mrr, {"note": 120, "take_photo": 40, "mark": 300, "dance": 400}
         if self.cfg["sounds"] and m.may("rover.sound-horn") and ((m.info.get("media") or {}).get("audioPlayback") or {}).get("enabled"):
             tools["honk"] = 300
         if self.cfg["sounds"] and m.may("rover.play-midi"):
@@ -583,7 +584,8 @@ class Agent:
         self.chat_seen = m.chat_seq
         return brain.situation(
             mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h,
-            chat=self._chat(), sensors=out, place=self.place.describe(pose), around=self._around(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, half=half, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
+            chat=self._chat(), sensors=out, place=self.place.describe(pose), around=self._around(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said,
+            album=[(p["caption"][:70], round((time.time() - p["ts"]) / 60)) for p in self.album.list(4) if time.time() - p["ts"] < 6 * 3600], half=half, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
 
     def _around(self, pose):
         return self.place.recall(pose, min(self.lens.hfov, 150) / 2)
@@ -679,7 +681,7 @@ class Agent:
         await self._say(d.get("say"), True)
 
     async def _say(self, text, replying, photo=None):
-        """Send a chat message, with a picture (JPEG bytes) if there is one to share."""
+        """Send a chat message, with a photo from the album (its number) if there is one to share."""
         text = " ".join(re.sub(r"https?://\S+", "", str(text or "")).split())[:220]
         key = text.casefold()
         gap = 6 if replying else self._chattiness()
@@ -699,15 +701,24 @@ class Agent:
         except Exception as e:
             self.event("error", text="Chat failed: " + str(e)[:120])
 
-    async def _share(self, jpeg):
+    def _keep(self, jpeg, caption):
+        """Put a picture in the album. Returns its number, or None if that failed."""
+        try:
+            return self.album.add(jpeg, caption, self.mrr.info.get("name") or self.mrr.rover or "")
+        except Exception as e:
+            self.event("error", text="Photo not saved: " + (str(e) or type(e).__name__)[:120])
+
+    async def _share(self, number):
         """A public link to the picture, or "" when there is none: chat goes out either way."""
-        if not jpeg or not self.cfg["photos"] or time.monotonic() - self.last_photo < 45:
+        if not number or not self.cfg["photos"] or time.monotonic() - self.last_photo < 45:
             return ""
         self.last_photo = time.monotonic()
         try:
-            return await photos.upload(self.http, await asyncio.to_thread(resize, jpeg, 960))
+            link = await photos.upload(self.http, self.album.file(number).read_bytes())
+            self.album.link(number, link)
+            return link
         except Exception as e:
-            self.event("error", text="Picture not shared: " + (str(e) or type(e).__name__)[:120])
+            self.event("error", text="Picture not shared: " + (str(e) or type(e).__name__)[:300])
             return ""
 
     async def _decide(self):
@@ -716,7 +727,7 @@ class Agent:
         await self._settle()
         epoch, actions = self.epoch, self.actions()
         self._heard()
-        jpeg, taken = self.mrr.frame, self.mrr.frame_at
+        jpeg, taken = self.view, _ = self.mrr.frame, self.mrr.frame_at
         pose = self.odo.at(taken - .15)
         pictures = [("", await asyncio.to_thread(resize, jpeg, 960, self.body))]
         began, seen = time.monotonic(), None
@@ -759,8 +770,8 @@ class Agent:
             self._record(d, "not carried out: observe mode", pose)
             await asyncio.sleep(2)
             return
-        if d["say"]:
-            asyncio.create_task(self._say(d["say"], replying, jpeg if d["photo"] else None))
+        if d["say"] and d["act"] != "take_photo":       # that one is posted with its caption
+            asyncio.create_task(self._say(d["say"], replying, self._keep(jpeg, d["say"]) if d["photo"] else None))
         self.doing = {"did": brain.describe_action(d), "plan": d["plan"], "picture": self.shown["id"], "at": time.monotonic(), "result": ""}
         await self._act(d, pose)
 
@@ -918,7 +929,7 @@ class Agent:
             deg = d["degrees"] * (1 if a == "turn_left" else -1)
             await self._move(d, Move("turn", heading=pose[2] + math.radians(deg)))
         elif a == "turn_to":
-            bearing = next((b for b, what in self._around(pose) if what == d["what"]), 0)
+            bearing = next((b for b, _, what in self._around(pose) if what == d["what"]), 0)
             await self._move(d, Move("turn", heading=pose[2] + math.radians(bearing)))
         elif a == "return_to":
             self.used[a] = time.monotonic()
@@ -939,7 +950,7 @@ class Agent:
                       for b, r in footprint(self.lens, [v / 1000 for v in box], aspect)]
             if points:
                 fresh.append((name or "something", points, time.monotonic()))
-        self.place.see_things(fresh)
+        self.place.see_things(fresh, pose)
 
     def _first_hit(self, pose, bearing, dist, touch=0):
         """What the rover would hit on the way to a spot seen from pose: (metres, name) or None."""
@@ -968,7 +979,7 @@ class Agent:
 
     async def _other(self, d):
         a, m = d["act"], self.mrr
-        result, finished, picture = "done", "", None
+        result, finished, picture, number = "done", "", None, None
         self.phase = a.replace("_", " ").capitalize()
         try:
             if a == "wait":
@@ -1046,6 +1057,13 @@ class Agent:
                         break
             elif a == "note":
                 result = "noted" if self.store.remember(d["text"]) else "you have that in your notebook already, or it says too little"
+            elif a == "take_photo":
+                number = self._keep(self.view, d["caption"])
+                result = "it is in your album" if number else "could not save it"
+                if number and re.search(r"\b(photo|picture|pic|snapshot)\b", self.cfg["mission_goal"], re.I):
+                    finished = d["caption"] or "Photo taken."       # offered only with the goal in sight
+                elif number and self.cfg["photos"]:
+                    asyncio.create_task(self._say(d["caption"], True, number))
             elif a == "mark":
                 self.place.landmark(d["name"] or "marked spot", *self.odo.pose[:2])
             elif a == "new_goal":
@@ -1059,7 +1077,7 @@ class Agent:
                     self._record(d, "mission finished")
                     goal = self.cfg["mission_goal"]
                     self.new_mission("")
-                    await self._say("Done: " + goal, True, self.mrr.frame)
+                    await self._say("Done: " + goal, True, self._keep(self.mrr.frame, "Done: " + goal))
                     return
         except Exception as e:
             result = "failed: " + (str(e) or type(e).__name__)[:100]
@@ -1067,7 +1085,7 @@ class Agent:
         self.used[a] = time.monotonic()
         if finished:                # asked to do just this, so there is nothing to go and find
             self.new_mission("")
-            await self._say(finished, True, picture)
+            await self._say(finished, True, number or picture and self._keep(picture, finished))
 
     async def _check_done(self):
         """Empty if a fresh look agrees the mission is finished, else what it saw instead."""
@@ -1230,7 +1248,7 @@ class Agent:
             "llm": {"recent": [round(v, 1) for v in self.seconds], "state": self.llm.state, "detail": self.llm.detail, "progress": self.llm.progress, "model": self.llm.model,
                     **self.llm.last, "average": round(sum(self.seconds) / len(self.seconds), 2) if self.seconds else None},
             "chat": [{"name": v["name"], "text": v["text"], "mine": v["mine"]} for v in list(m.chat)[-30:]],
-            "facts": self.store.facts(40), "events": list(self.events)[-90:],
+            "facts": self.store.facts(40), "photos": self.album.count(), "around": [] if m.docked() or not m.rover else [(round(b), round(d, 1), w) for b, d, w in self.place.recall((x, y, h), 0)], "events": list(self.events)[-90:],
         }
 
 

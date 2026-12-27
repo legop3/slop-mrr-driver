@@ -55,6 +55,17 @@ async def seen(request):
     return web.Response(body=data, content_type="image/jpeg")
 
 
+async def album(request):
+    return web.json_response(request.app["agent"].album.list())
+
+
+async def photo(request):
+    file = request.app["agent"].album.file(request.match_info["id"])
+    if not file.exists():
+        raise web.HTTPNotFound()
+    return web.FileResponse(file)
+
+
 async def live(request):
     """Pushes every camera picture (binary) and what the driver is doing (text) as it happens."""
     origin = request.headers.get("Origin")
@@ -136,6 +147,7 @@ def make_app(agent):
     app.on_shutdown.append(goodbye)
     app.add_routes([web.get("/", page), web.get("/api/state", state), web.get("/api/settings", settings),
                     web.get("/api/live", live), web.get("/api/seen.jpg", seen),
+                    web.get("/api/photos", album), web.get(r"/api/photo/{id:\d+}.jpg", photo),
                     web.post("/api/action", action), web.get("/health", health)])
     return app
 

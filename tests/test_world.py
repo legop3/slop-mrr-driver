@@ -92,5 +92,23 @@ def test_recall_tells_only_what_is_outside_the_picture():
     for _ in range(2):
         p.see_things([("Couch", [(0, 2)], 0), ("Door", [(3, 0)], 0)])
     p.see_things([("Ghost", [(-2, 0)], 0)])
-    assert [(round(b), w) for b, w in p.recall((0, 0, 0), 65)] == [(90, "couch")]      # the door is in view, the ghost was seen once
-    assert [(round(b), w) for b, w in p.recall((0, 0, math.pi / 2), 65)] == [(-90, "door")]
+    assert {(round(b), w) for b, _, w in p.recall((0, 0, 0), 65)} == {(90, "couch"), (180, "ghost")}      # the door is in view
+    assert {(round(b), w) for b, _, w in p.recall((0, 0, math.pi / 2), 65)} == {(-90, "door"), (90, "ghost")}
+
+
+def test_a_thing_is_the_same_thing_under_another_name():
+    p = Place()
+    for n, spot in (("blue bag", (1.5, 0)), ("blue cushion", (1.7, .2)), ("blue bean bag", (1.6, -.1)), ("blue bag", (1.5, .1))):
+        p.see_things([(n, [spot], 0)], (0, 0, 0))
+    p.see_things([("cardboard box", [(1.6, 1.4)], 0), ("cardboard box", [(1.6, 2)], 0)], (0, 0, 0))
+    assert len(p.memory) == 3 and p.memory[0].name == "blue bag" and p.memory[0].times == 4
+    assert "blue bag" in [w for *_, w in p.recall((0, 0, math.pi), 65)]
+
+
+def test_what_is_gone_is_forgotten_after_a_few_looks():
+    p = Place()
+    p.see_things([("ball", [(1, 0)], 0)], (0, 0, 0))
+    for i in range(3):
+        assert any(k.name == "ball" for k in p.memory)
+        p.see_things([("wall", [(3, 0)], 0)], (0, 0, 0))                     # looks right past where it was
+    assert not any(k.name == "ball" for k in p.memory)

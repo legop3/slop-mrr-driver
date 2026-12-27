@@ -6,7 +6,8 @@ file chooses where to go. Metres and radians; x forward, y left at the start.
 import colorsys
 import math
 import time
-from collections import deque
+import re
+from collections import Counter, deque
 
 MM_PER_COUNT = math.pi * 72 / 508.8
 CLIFFS = ("cliffLeft", "cliffFrontLeft", "cliffFrontRight", "cliffRight")
@@ -152,6 +153,43 @@ class Contacts:
         return bool(self.active & {"wheelDropLeft", "wheelDropRight"})
 
 
+class Known:
+    """A thing it has seen, which stays where it is when it looks away.
+
+    The same bean bag is a blue bag, a blue cushion and a beanbag chair in three
+    pictures in a row, so where it stands decides what is the same thing, and
+    words only help. Distances judged from one picture are rough, more so from afar.
+    """
+
+    def __init__(self, name, spot, away, now):
+        self.names, self.spot, self.away = Counter(), spot, away
+        self.missed = 0           # times it should have been in the picture and was not
+        self.saw(name, spot, away, now)
+
+    @property
+    def name(self):
+        return self.names.most_common(1)[0][0]
+
+    @property
+    def times(self):
+        return sum(self.names.values())
+
+    def saw(self, name, spot, away, now):
+        self.names[name] += 1
+        new = max(.3, self.away ** 2 / (self.away ** 2 + away ** 2))       # the closer look counts for more
+        self.spot = tuple(o + new * (n - o) for o, n in zip(self.spot, spot))
+        self.away = min(self.away * 1.1, away) if away < self.away else self.away * 1.1
+        self.seen, self.missed = now, 0
+
+    def like(self, name, spot, away):
+        """How well a sighting fits, 0 = perfect, None = something else."""
+        mine, its = (set(re.findall(r"[a-z]+", n)) - {"a", "the", "of", "with", "large", "small", "big", "object", "thing"} for n in (" ".join(self.names), name))
+        kind = re.findall(r"[a-z]+", name)[-1:] and re.findall(r"[a-z]+", name)[-1] in mine
+        near = (.5 + .35 * max(away, min(self.away, 3)) if kind else .4 + .2 * away if mine & its else .35)
+        gap = math.dist(self.spot, spot)
+        return gap / near if gap < near else None
+
+
 class Place:
     """Trail, bumps and named things, kept in the odometry frame."""
 
@@ -164,7 +202,7 @@ class Place:
         self.landmarks = {}
         self.looks = deque(maxlen=40)       # poses pictures were judged from
         self.things = deque(maxlen=24)      # (name, floor points, time): what it boxed lately
-        self.memory = {}                    # name -> (x, y, times seen): the same, kept for good
+        self.memory = []                    # Known things, kept for as long as it knows where it is itself
 
     def looked(self, pose):
         self.looks.append(pose)
@@ -177,16 +215,31 @@ class Place:
         a = pose[2] + {"front-left": .6, "front-right": -.6}.get(side, 0)
         self.bumps.append((pose[0] + .2 * math.cos(a), pose[1] + .2 * math.sin(a), kind, time.monotonic()))
 
-    def see_things(self, fresh):
-        """Add newly boxed things. A new sighting replaces older ones of the same thing."""
+    def see_things(self, fresh, pose=(0, 0, 0)):
+        """Add newly boxed things, seen from pose. A new sighting replaces older ones of the same thing."""
         def middle(points):
             return points[len(points) // 2]
+        found, now = [], time.monotonic()
         for name, points, _ in fresh:
-            name, (x, y) = name.strip().lower(), middle(points)
-            ox, oy, n = self.memory.pop(name, (x, y, 0))
-            self.memory[name] = (x, y, n + 1 if math.dist((ox, oy), (x, y)) < 1 else 1)
-        while len(self.memory) > 40:
-            self.memory.pop(next(iter(self.memory)))
+            spot, name = middle(points), name.strip().lower()
+            away = math.dist(spot, pose[:2])
+            fits = [(fit, i) for i, k in enumerate(self.memory) if k not in found and (fit := k.like(name, spot, away)) is not None]
+            if fits:
+                found.append(self.memory[min(fits)[1]])
+                found[-1].saw(name, spot, away, now)
+            else:
+                self.memory.append(Known(name, spot, away, now))
+                found.append(self.memory[-1])
+        if found:
+            # It names the nearest things. What stands closer than those, right in view, and is not named is gone.
+            reach = max(math.dist(k.spot, pose[:2]) for k in found)
+            for k in self.memory:
+                b, d = self.relative(pose, *k.spot)
+                if k not in found and abs(b) < 35 and .5 < d < reach - .7:
+                    k.missed += 1
+        self.memory = [k for k in self.memory if k.missed < 3]
+        if len(self.memory) > 60:
+            self.memory.remove(min(self.memory, key=lambda k: (k.times > 1, k.seen)))
         kept = [t for t in self.things if not any(math.dist(middle(t[1]), middle(f[1])) < .6 for f in fresh)]
         self.things.clear()
         self.things.extend(kept + fresh)
@@ -210,18 +263,19 @@ class Place:
         return first
 
     def recall(self, pose, half):
-        """What it knows is around but outside the picture, whose edges are `half` degrees off centre: [(bearing, what)].
+        """What it knows is around but outside the picture, whose edges are `half` degrees off centre: [(bearing, metres, what)].
 
         Only outside: told what it saw where it is looking now, it repeats that instead of looking.
         """
-        def outside(b):
-            return abs(math.remainder(b, 360)) > half
-        near = []
-        for name, (x, y, n) in self.memory.items():
-            b, d = self.relative(pose, x, y)
-            if n > 1 and .3 < d < 6 and outside(b):          # seen once may have been a mistake
-                near.append((d, math.remainder(b, 360), name))
-        return [(b, name) for _, b, name in sorted(near)[:5]]
+        now, near = time.monotonic(), {}
+        for k in self.memory:
+            b, d = self.relative(pose, *k.spot)
+            # What it saw just now it knows. Seen only once and long ago may have been a mistake.
+            if abs(b) > half and .3 < d < 8 and (k.times > 1 or now - k.seen < 120):
+                rank = d + min(3, (now - k.seen) / 60)
+                if k.name not in near or rank < near[k.name][0]:
+                    near[k.name] = rank, b, d
+        return [(b, d, name) for name, (_, b, d) in sorted(near.items(), key=lambda i: i[1])[:8]]
 
     def landmark(self, name, x, y):
         name = name.strip().lower()[:40]

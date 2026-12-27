@@ -29,12 +29,14 @@ time{font-family:var(--mono);font-size:12px}
 .bad{color:var(--warn)}.dim{color:var(--dim)}time{float:right;color:var(--dim);margin-left:8px}
 a{color:var(--info)}#chat p{margin:0 0 3px}#chat b{color:var(--info)}#chat .me b{color:var(--go)}
 form.row{display:flex;gap:6px;padding:6px 9px;border-top:1px solid var(--line)}.row input{flex:1;min-width:0}
+#pbox{width:min(1500px,96vw);height:92vh}#album{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:12px}#album figure{margin:0}#album img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block;background:#000}#album figcaption{padding:5px 2px}
+#around{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:1px 12px}#around span:nth-child(3n){color:var(--ink)}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;width:min(620px,94vw);max-height:90vh;padding:16px}dialog::backdrop{background:#000a}
 label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label select{color:var(--ink)}label.check{display:flex;align-items:center;gap:8px}
 @media(max-width:900px){html,body{height:auto}main{display:block}.col{margin-bottom:6px}section{max-height:70vh;flex:none!important}.cam{flex:none!important;height:auto!important;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#live,#model{max-height:none}}
 </style>
 <header><h1 id="title">SlopDriver</h1><div id="phase" role="status">Loading</div><div id="tiles"></div>
-<button id="drive">Drive</button><button id="observe">Observe only</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
+<button id="drive">Drive</button><button id="observe">Observe only</button><button id="photos">Photos</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
 <main>
 <div class="col">
  <section id="model" style="flex:2.6"><h2 id="mnote"></h2><div id="steps"></div>
@@ -46,9 +48,11 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
  <section id="live" style="flex:none"><h2>Live camera<span id="camnote" class="dim"></span></h2>
   <div class="cam" style="flex:none;height:min(30vh,24vw)"><div class="view" id="lview"><canvas id="lcam"></canvas><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div></div></section>
  <section style="flex:none"><h2>Goal</h2><div class="body" id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Give it a mission (empty = its own goals)" aria-label="Mission"><button>Set</button><button type="button" id="newgoal" title="Drop its own goal and let it pick another">New goal</button></form></section>
+ <section style="flex:none;max-height:24%"><h2>Remembers around it</h2><div class="body"><div id="around" class="dim"></div></div></section>
  <section style="flex:1"><h2>Chat</h2><div class="body" id="chat"></div><form class="row" id="cform"><input id="ctext" maxlength="300" placeholder="Send as the bot" aria-label="Chat message"><button>Send</button></form></section>
 </div>
 </main>
+<dialog id="pbox"><h1>Photos it took</h1><div id="album"></div></dialog>
 <dialog id="sbox"><form id="sform"></form></dialog>
 <script>
 const $=i=>document.getElementById(i);let S=null,N=null,loaded=0,wanted=0;
@@ -67,6 +71,8 @@ function render(){const s=S,b=s.battery;
  const g=$('mission'),p=s.purpose;g.replaceChildren();
  if(s.mission)g.append(el('b',s.mission),el('div',s.mission_by?'Mission from '+s.mission_by:'Mission from you','dim'));
  if(p)g.append(el('b','Its own goal: '+p.goal),el('div','Why: '+p.why,'dim'));else if(!s.mission)g.append('Free roam: '+s.free_roam);
+ put($('photos'),'Photos ('+s.photos+')');
+ list($('around'),s.around.length?s.around.flatMap(([b,d,w])=>[Math.abs(b)<10?'ahead':Math.abs(b)>170?'behind':Math.abs(b)+'° '+(b>0?'left':'right'),d+' m',w]):['nothing yet'],t=>el('span',t));
  const c=$('chat'),low=c.scrollHeight-c.scrollTop-c.clientHeight<40;list(c,s.chat,m=>{const p=el('p',null,m.mine?'me':'');p.append(el('b',m.name+' '),...m.text.split(/(https?:\/\/\S+)/).map(t=>{if(!/^https?:/.test(t))return t;const a=el('a',t.replace(/^https?:\/\/([^/]+).*?([^/?]*)(\?.*)?$/,'$1/…/$2'));a.href=t;a.target='_blank';a.rel='noreferrer noopener';return a}));return p});if(low)c.scrollTop=c.scrollHeight;
  if(N)renderNow()}
 // Many times a second: what the wheels and the model are doing right now.
@@ -105,12 +111,14 @@ function connect(){const w=new WebSocket(location.href.replace(/^http/,'ws').rep
 function drawMarks({marks,dot}){$('dot').style.display=dot?'block':'none';if(dot){$('dot').style.left=dot[0]/10+'%';$('dot').style.top=dot[1]/10+'%'}
  list($('marks'),marks,([n,b,c])=>{const e=el('div',null,'box '+c);e.style.cssText=`left:${Math.min(b[0],b[2])/10}%;top:${Math.min(b[1],b[3])/10}%;width:${Math.abs(b[2]-b[0])/10}%;height:${Math.abs(b[3]-b[1])/10}%`;e.append(el('span',n));return e})}
 async function tick(){try{const r=await fetch('/api/state');S=await r.json();render()}catch(e){console.error(e)}}
-const F={mrr_url:['MRR server address','text'],nickname:['Nickname','text'],own_name:['It chooses its own name (typing a nickname above turns this off)','checkbox'],speed:['Driving speed, mm/s','number'],speak_aloud:['Also speak chat messages through the rover','checkbox'],chat_missions:['People in chat can give it missions','checkbox'],own_goals:['It chooses its own overall goals when it has no mission','checkbox'],sounds:['It may honk and play tunes','checkbox'],photos:['Post camera pictures in chat (public link, deleted after 3 days)','checkbox'],wheel_base_mm:['Distance between wheels, mm (Roomba 235)','number'],model:['Model','model'],video_mode:['Camera source','video'],admin_token:['Admin session token (leave blank to keep)','password'],ui_password:['Dashboard password (leave blank to keep)','password'],cookie_user_id:['MRR cookie identity (optional)','text']};
+const F={mrr_url:['MRR server address','text'],nickname:['Nickname','text'],own_name:['It chooses its own name (typing a nickname above turns this off)','checkbox'],speed:['Driving speed, mm/s','number'],speak_aloud:['Also speak chat messages through the rover','checkbox'],chat_missions:['People in chat can give it missions','checkbox'],own_goals:['It chooses its own overall goals when it has no mission','checkbox'],sounds:['It may honk and play tunes','checkbox'],photos:['Also post its photos in chat (public link that anyone can open, gone within 7 days)','checkbox'],wheel_base_mm:['Distance between wheels, mm (Roomba 235)','number'],model:['Model','model'],video_mode:['Camera source','video'],admin_token:['Admin session token (leave blank to keep)','password'],ui_password:['Dashboard password (leave blank to keep)','password'],cookie_user_id:['MRR cookie identity (optional)','text']};
 async function settings(){const j=await(await fetch('/api/settings')).json(),f=$('sform');f.replaceChildren(el('h1','Settings'));for(const[k,[t,type]]of Object.entries(F)){const l=el('label');let i;if(type==='model'||type==='video'){i=el('select');for(const[v,n]of Object.entries(type==='model'?j.models:{auto:'Live video, then snapshots',snapshots:'Snapshots only'}))i.add(new Option(n,v));i.value=j.settings[k]}else{i=el('input');i.type=type;if(type==='checkbox'){i.checked=j.settings[k];l.className='check'}else i.value=j.settings[k]??''}i.name=k;type==='checkbox'?l.append(i,t):l.append(t,i);f.append(l)}const b=el('button','Save settings'),q=el('button','Close');q.type='button';q.onclick=()=>$('sbox').close();const w=el('button','Forget all remembered facts');w.type='button';w.onclick=()=>confirm('Delete all remembered facts?')&&act('forget');f.append(b,' ',q,' ',w)}
 $('sform').onsubmit=async e=>{e.preventDefault();const o={};for(const[k,[,t]]of Object.entries(F)){const i=e.target.elements[k];if(t==='password'&&!i.value)continue;o[k]=t==='checkbox'?i.checked:t==='number'?Number(i.value):i.value}const j=await act('settings',{settings:o});if(j.ok)$('sbox').close()};
+$('photos').onclick=async()=>{const p=await(await fetch('/api/photos')).json();$('album').replaceChildren(...(p.length?p.map(q=>{const f=el('figure'),a=el('a'),i=el('img'),c=el('figcaption',q.caption);a.href=i.src='/api/photo/'+q.id+'.jpg';a.target='_blank';i.loading='lazy';i.alt=q.caption;a.append(i);const w=el('div',new Date(q.ts*1000).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})+(q.rover?', '+q.rover:''),'dim');c.append(w);f.append(a,c);return f}):[el('p','No photos yet.')]));$('pbox').showModal()};
+$('pbox').onclick=e=>{if(e.target===$('pbox'))$('pbox').close()};
 $('gear').onclick=async()=>{await settings();$('sbox').showModal()};
 $('mform').onsubmit=e=>{e.preventDefault();act('mission',{text:$('mtext').value.trim()});$('mtext').value=''};
 $('cform').onsubmit=e=>{e.preventDefault();if($('ctext').value.trim())act('chat',{text:$('ctext').value});$('ctext').value=''};
 $('drive').onclick=()=>act('drive');$('observe').onclick=()=>act('observe');$('stop').onclick=()=>act('stop');$('newgoal').onclick=()=>act('new_goal');
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sbox').open)act('stop')});tick();setInterval(tick,1000);connect();
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sbox').open&&!$('pbox').open)act('stop')});tick();setInterval(tick,1000);connect();
 </script></html>

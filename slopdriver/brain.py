@@ -17,7 +17,7 @@ HOW TO DRIVE
 - approach: drive up to a thing you can see. Give bbox_2d, the box [x1, y1, x2, y2] tightly around the thing in the picture. The robot turns to face it, drives there and stops just short. Always use this when what you want is in the picture; repeat it until you are next to the thing.
 - go: drive to a spot of open FLOOR, to explore or get past something. "to" names the spot, like "doorway" or "floor left of the chair". The straight line from the bottom middle of the picture to the spot must be clear floor, wider than the robot, so stay well away from corners, legs, robots and soft things: leave at least one robot width between the spot and anything on the floor. Choose x,y so that you pass every thing you listed with a robot width to spare. Aim far, y 530 to 620, whenever the floor is open: short hops waste time.
 - turn_left / turn_right: spin on the spot by some degrees. The camera only looks forward, so turn only to see directions that are not in the picture. To reach something at the side of the picture, use go or approach: they turn by themselves. 90 is a quarter turn, 180 faces backwards.
-- turn_to: turn to face something you know is outside the picture. Give its text exactly. Surer than turn_left and turn_right.
+- turn_to: turn to face something you remember that is outside the picture. Give its text exactly. Always use this instead of turn_left and turn_right when you want to face something you remember: it knows the way.
 - back_up: reverse some centimetres. You cannot see behind you. Use it after a bump, then turn away.
 - look_up: tilt the camera up for a moment to see what is above: shelves, table tops, screens, signs, faces. Costs a few seconds.
 - push: shove a light, loose thing that is close in front of you, like a ball, plushie or empty box, about half a metre. Give its bbox_2d. Never push people, pets, robots, furniture, cables, bottles, or anything that could tip, spill or break. Good for playing, for moving something out of your way, or when asked.
@@ -26,6 +26,7 @@ HOW TO DRIVE
 - honk, dance: sound your horn once, or wiggle on the spot. To greet someone, celebrate or entertain.
 - tune: play a short melody you make up on your beeper. notes are MIDI numbers, 60 is middle C.
 - note: write one lasting fact in your notebook that will still be true tomorrow: what is where, who someone is.
+- take_photo: keep this very picture in your album and show it in chat. Only when what you want to show is clearly in the picture. "caption": what it shows and what you make of it.
 - mark: give the spot you are on a name. return_to: turn toward a place you know, to drive there with go.
 - new_goal: choose another overall goal, when yours is reached or no longer interests you.
 - done: the mission is finished. Use it as soon as you are next to the thing or have done what was asked; do not wait or approach again.
@@ -76,7 +77,7 @@ ARGS = {
     "undock": {}, "dock": {}, "done": {}, "look_up": {}, "laser": {},
     "push": {"to": _text(40), "bbox_2d": _BOX},
     "headlight": {"on": {"type": "boolean"}},
-    "honk": {}, "dance": {}, "new_goal": {}, "note": {"text": _text(110)}, "mark": {"name": _text(30)},
+    "honk": {}, "dance": {}, "new_goal": {}, "note": {"text": _text(110)}, "mark": {"name": _text(30)}, "take_photo": {"caption": _text(110)},
     "tune": {"notes": {"type": "array", "items": _int(48, 84), "minItems": 4, "maxItems": 12}, "beat": _int(6, 32)},
     "return_to": {"place": _text(40)},
     "turn_to": {"what": _text(80)},
@@ -90,13 +91,13 @@ def schema(actions, goal_seen=None, talk=True, photo=False, places=(), lit=None,
         actions = [a for a in actions if a not in ("turn_left", "turn_right", "look_up")]
     elif goal_seen is False:
         # It has just said the goal is not there: no driving up to it, no declaring victory.
-        actions = [a for a in actions if a not in ("done", "approach", "push")]
+        actions = [a for a in actions if a not in ("done", "approach", "push", "take_photo")]
     shapes = []
     for a in actions:
         # After a separate look the goal is already boxed.
         args = ({} if goal_seen and a in ("approach", "push") else
                 {"place": {"type": "string", "enum": list(places)}} if a == "return_to" else
-                {"what": {"type": "string", "enum": [w for _, w in around]}} if a == "turn_to" else
+                {"what": {"type": "string", "enum": [w for *_, w in around]}} if a == "turn_to" else
                 {"on": {"const": not lit}} if a == "headlight" and lit is not None else ARGS[a])
         shapes.append(_obj({"plan": _text(150),
                             "act": {"const": a}, **args, **({"say": _text(180), **({"photo": {"type": "boolean"}} if photo else {})} if talk else {})}))
@@ -284,7 +285,7 @@ def describe_action(d):
             "turn_left": lambda: f"turn_left {d['degrees']}", "turn_right": lambda: f"turn_right {d['degrees']}",
             "back_up": lambda: f"back_up {d['cm']} cm", "wait": lambda: f"wait {d['seconds']} s",
             "headlight": lambda: "headlight " + ("on" if d["on"] else "off"),
-            "turn_to": lambda: "turn_to: " + d["what"], "note": lambda: "note: " + d["text"], "mark": lambda: "mark: " + d["name"], "return_to": lambda: "return_to: " + d["place"]}.get(a, lambda: a)()
+            "turn_to": lambda: "turn_to: " + d["what"], "note": lambda: "note: " + d["text"], "take_photo": lambda: "take_photo: " + d["caption"], "mark": lambda: "mark: " + d["name"], "return_to": lambda: "return_to: " + d["place"]}.get(a, lambda: a)()
 
 
 def _side(box, half):
@@ -293,7 +294,7 @@ def _side(box, half):
     return "straight ahead" if abs(b) < 10 else f"{abs(b)} degrees {'left' if b > 0 else 'right'}"
 
 
-def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", seen=None, hints=(), giver="", purpose="", half=55, around=()):
+def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", seen=None, hints=(), giver="", purpose="", half=55, around=(), album=()):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            (f"MISSION from {giver or 'your operator'}: " + mission) if mission else
@@ -310,7 +311,9 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
         out += [f"{i}. {h['did']} -> {h['result']}" for i, h in enumerate(history, 1)]
     out += place
     if around:
-        out.append("What you know is around you, outside this picture: " + "; ".join(f"{abs(round(b / 5) * 5)} degrees {'left' if b > 0 else 'right'}: {w}" for b, w in around) + ".")
+        out.append("What you remember around you, outside this picture. It is still there: " + "; ".join(f"{abs(round(b / 5) * 5)} degrees {'left' if b > 0 else 'right'}: {w} ({d:.1f} m)" for b, d, w in around) + ".")
+    if album:
+        out.append("Photos you took already, newest first: " + "; ".join(f'"{caption}" {minutes} min ago' for caption, minutes in album) + ".")
     if chat:
         out.append("Chat:")
         out += [("NEW " if m["new"] else "") + f"{m['name']}: {m['text']}" for m in chat]

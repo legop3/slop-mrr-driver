@@ -10,7 +10,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
-from slopdriver import brain
+from slopdriver import brain, photos
 from slopdriver.agent import Agent, resize
 from slopdriver.llm import LLM, partial
 from slopdriver.pilot import Move
@@ -236,7 +236,7 @@ def test_picture_link_goes_out_with_the_message(agent, monkeypatch):
     monkeypatch.setattr(agent.mrr, "say", say)
     monkeypatch.setattr("slopdriver.agent.photos.upload", upload)
     agent.last_said = -99
-    asyncio.run(agent._say("Look, a fish https://made.up/x.jpg", True, picture()))
+    asyncio.run(agent._say("Look, a fish https://made.up/x.jpg", True, agent._keep(picture(), "a fish")))
     assert sent == ["Look, a fish " + link]
 
 
@@ -251,8 +251,57 @@ def test_message_still_goes_out_when_the_picture_host_is_down(agent, monkeypatch
     monkeypatch.setattr(agent.mrr, "say", say)
     monkeypatch.setattr("slopdriver.agent.photos.upload", upload)
     agent.last_said = -99
-    asyncio.run(agent._say("Look, a fish", True, picture()))
+    asyncio.run(agent._say("Look, a fish", True, agent._keep(picture(), "a fish")))
     assert sent == ["Look, a fish"]
+
+
+def test_photos_are_kept_even_when_no_host_works(agent, monkeypatch):
+    async def upload(http, jpeg):
+        raise RuntimeError("down")
+    sent = []
+
+    async def say(text, aloud=False):
+        sent.append(text)
+    monkeypatch.setattr(agent.mrr, "say", say)
+    monkeypatch.setattr("slopdriver.agent.photos.upload", upload)
+    agent.view, agent.last_said = picture(), -99
+
+    async def go():
+        await agent._other({"act": "take_photo", "caption": "The blue bean bag", "plan": "", "see": ""})
+        await asyncio.sleep(.05)
+        async with TestClient(TestServer(make_app(agent))) as client:
+            listed = await (await client.get("/api/photos")).json()
+            assert await (await client.get(f"/api/photo/{listed[0]['id']}.jpg")).read() == picture()
+            assert (await client.get("/api/photo/99.jpg")).status == 404
+        return listed
+    assert asyncio.run(go())[0]["caption"] == "The blue bean bag" and sent == ["The blue bean bag"]
+    assert "take_photo" not in agent.actions() and "blue bean bag" in agent._situation((0, 0, 0)) and agent.history[-1]["result"] == "it is in your album"
+
+
+def test_a_mission_for_one_photo_ends_with_it(agent, monkeypatch):
+    said = script(agent, monkeypatch)
+    agent.view = picture()
+    for mission, left in (("Take a photo of the couch", ""), ("Take photos of all couches", "Take photos of all couches")):
+        agent.new_mission(mission)
+        asyncio.run(agent._other({"act": "take_photo", "caption": "The couch", "plan": "", "see": ""}))
+        assert agent.cfg["mission_goal"] == left
+    assert said[0] == "The couch" and agent.album.count() == 2
+
+
+def test_a_broken_picture_host_is_skipped_for_a_while(monkeypatch):
+    tried = []
+
+    async def one(http, host, jpeg):
+        tried.append(host)
+        if host == "envs.sh":
+            raise RuntimeError("500")
+        return "https://x.catbox.moe/a.jpg"
+    monkeypatch.setattr(photos, "_upload", one)
+    monkeypatch.setattr(photos, "resting", {})
+    for _ in range(2):
+        assert asyncio.run(photos.upload(None, b"")).endswith(".jpg")
+    assert tried == ["envs.sh", "litterbox", "litterbox"]
+    assert photos.LINK.search('{"url":"https://i.desu.si/HUFYStFe.jpg"}') and not photos.LINK.search("https://elsewhere.example/a.jpg")
 
 
 def choose(agent, monkeypatch, name, wish="", **reply):
