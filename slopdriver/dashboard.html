@@ -43,7 +43,7 @@ a{color:var(--info)}#chat p{margin:0 0 3px}#chat b{color:var(--info)}#chat .me b
 form.row{display:flex;gap:6px;padding:6px 9px;border-top:1px solid var(--line)}.row input{flex:1;min-width:0}
 #pbox,#tbox{width:min(1500px,96vw);height:92vh}#index{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px 12px}#index figure{margin:0}#index img{width:100%;height:140px;object-fit:contain;border-radius:4px;display:block;background:#000}#index figcaption{padding:4px 2px;overflow-wrap:anywhere}#album{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:12px}#album figure{margin:0}#album img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block;background:#000}#album figcaption{padding:5px 2px}
 #mapbox{flex:1;min-height:0;position:relative}#map{position:absolute;inset:0;width:100%;height:100%}#key{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:4px 9px;color:var(--dim);font-size:11px;border-top:1px solid var(--line)}#key i{width:9px;height:9px;border-radius:2px;margin-left:8px}#key i:first-child{margin-left:0}
-#map.hit{cursor:pointer}h2 .end{margin-left:auto;padding:0 8px;font-weight:400}
+#rlist{display:grid;gap:6px;margin:10px 0}#rlist button{display:grid;grid-template-columns:14px 1fr auto;gap:2px 10px;align-items:center;text-align:left;padding:8px 12px}#rlist button:disabled{cursor:default;opacity:.55}#rlist button.on{opacity:1;color:inherit}#rlist i{width:14px;height:14px;border-radius:50%}#rlist b{font-size:15px}#rlist small{grid-column:2/4;color:var(--dim);font-size:12px}#map.hit{cursor:pointer}h2 .end{margin-left:auto;padding:0 8px;font-weight:400}
 #mbox{width:96vw;height:94vh;max-width:none;max-height:none;padding:0;overflow:hidden}#mbox[open]{display:flex;flex-direction:column}#mbox h2{font-size:13px;padding:6px 10px}#mbox h2 span{margin-right:auto;font-weight:400}#mbox #map{touch-action:none;cursor:grab}#mbox #map.hit{cursor:pointer}#mbox #key{font-size:12px;padding:6px 10px}
 #obox{width:min(760px,94vw)}#obox h1{font-size:18px;margin:0 0 10px}#obig{display:block;width:100%;height:min(52vh,480px);object-fit:contain;background:#000;border-radius:4px}#obig[hidden],#omore:empty{display:none!important}#mapnote{font-weight:400;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mopen{flex:none}#omore{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}#omore button{padding:0;width:76px;height:76px;overflow:hidden;background:#000}#omore button[aria-pressed=true]{border-color:var(--go)}#omore img{width:100%;height:100%;object-fit:contain;display:block}#obox p{margin:4px 0}#index figure{cursor:pointer}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;width:min(620px,94vw);max-height:90vh;padding:16px}dialog::backdrop{background:#000a}
@@ -51,7 +51,7 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 @media(max-width:900px){html,body{height:auto}main{display:block}.col{margin-bottom:6px}section{max-height:70vh;flex:none!important}.cam{flex:none!important;height:auto!important;container-type:inline-size;display:block}.view{width:100%}#pair{display:block}#mapbox{flex:none;height:300px}#model{max-height:none}}
 </style>
 <header><h1 id="title">SlopDriver</h1><div id="phase" role="status">Loading</div><div id="tiles"></div>
-<button id="drive">Drive</button><button id="observe">Observe only</button><button id="things">Things</button><button id="photos">Photos</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
+<button id="rover" title="Choose a rover">Rover</button><button id="drive">Drive</button><button id="observe">Observe only</button><button id="things">Things</button><button id="photos">Photos</button><button id="gear">Settings</button><button id="stop">Stop (Esc)</button></header>
 <main>
 <div class="col">
  <section id="model" style="flex:4"><h2 id="mnote"></h2><div id="steps"></div>
@@ -70,6 +70,7 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 <dialog id="tbox"><h1>Things it found</h1><p class="dim">Matched by their photos, whatever it calls them. The newest first; seen at least twice.</p><div id="index"></div></dialog>
 <dialog id="mbox"><h2>Map, one square is a metre<span class="dim">Drag to move, scroll to zoom, click a thing to open it</span><button id="mout" aria-label="Zoom out">−</button><button id="min" aria-label="Zoom in">+</button><button id="mfit">Fit all</button><button id="mclose">Close</button></h2></dialog>
 <dialog id="obox"><h1 id="oname"></h1><img id="obig" alt=""><div id="omore"></div><div id="ofacts"></div><button id="oclose">Close</button></dialog>
+<dialog id="rbox"><h1>Choose a rover</h1><p class="dim" id="rnote"></p><div id="rlist"></div><button id="rclose">Close</button></dialog>
 <dialog id="sbox"><form id="sform"></form></dialog>
 <script>
 const $=i=>document.getElementById(i);let S=null,N=null,loaded=0,wanted=0;
@@ -81,14 +82,14 @@ function render(){const s=S,b=s.battery;
  put($('title'),s.nickname);
  $('drive').className=s.mode==='drive'?'on':'';$('observe').className=s.mode==='observe'?'on':'';
  const t=s.tally,pct=t.forward?Math.round(100*t.bumps/t.forward):0;
- list($('tiles'),[['rover',s.rover||'none'],['battery',b&&b.percent!=null?Math.round(b.percent)+'%':'?'],['driven',s.travelled+' m'],['decisions',s.decisions],['bumps',t.bumps+' / '+t.forward+' drives ('+pct+'%)'],['held back',t.refused]],([k,v])=>{const e=el('div');e.append(el('span',k),String(v));return e});
+ list($('tiles'),[['battery',b&&b.percent!=null?Math.round(b.percent)+'%':'?'],['driven',s.travelled+' m'],['decisions',s.decisions],['bumps',t.bumps+' / '+t.forward+' drives ('+pct+'%)'],['held back',t.refused]],([k,v])=>{const e=el('div');e.append(el('span',k),String(v));return e});
  const steps=[];for(const e of s.events){if(e.kind==='decision')steps.push({...e});else if(e.kind==='result'){const m=steps.findLast(q=>q.did===e.did);if(m)m.result=e.result}else if(['say','mission','goal','name','camera','lights','error'].includes(e.kind))steps.push(e)}
  list($('thoughts'),steps.reverse(),e=>{const q=el('li',null,e.kind==='decision'?'':'evt');q.append(el('time',new Date(e.ts*1000).toLocaleTimeString([],{hour12:false})));
   if(e.kind==='decision')q.append(el('div',e.plan),el('b',e.did),' → ',el('span',e.result,/not driven|bumped|failed|stuck|could not|not finished/.test(e.result)?'bad':''),el('div','Saw: '+e.see,'dim'));else q.append(el('b',{say:'Said: ',mission:'Mission: ',goal:'Goal: ',name:'Name: ',camera:'Camera: ',lights:'Lights: ',error:'Error: '}[e.kind]),e.text+(e.why?' ('+e.why+')':''));return q});
  const g=$('mission'),p=s.purpose;g.replaceChildren();
  if(s.mission)g.append(el('b',s.mission),el('div',s.mission_by?'Mission from '+s.mission_by:'Mission from you','dim'));
  if(p)g.append(el('b','Its own goal: '+p.goal),el('div','Why: '+p.why,'dim'));else if(!s.mission)g.append('Free roam: '+s.free_roam);
- put($('photos'),'Photos ('+s.photos+')');put($('things'),'Things ('+s.finds+')');
+ put($('rover'),'Rover: '+(s.rover||'none'));if($('rbox').open)drawRovers();put($('photos'),'Photos ('+s.photos+')');put($('things'),'Things ('+s.finds+')');
  const fx=s.map.fixes,worst=fx.filter(f=>Math.abs(f[0])>=3||f[1]>=.1).length;put($('mapnote'),s.map.views?`${s.map.views} places known, corrected ${worst} times`:'');drawMap();
  const c=$('chat'),low=c.scrollHeight-c.scrollTop-c.clientHeight<40;list(c,s.chat,m=>{const p=el('p',null,m.mine?'me':'');p.append(el('b',m.name+' '),...m.text.split(/(https?:\/\/\S+)/).map(t=>{if(!/^https?:/.test(t))return t;const a=el('a',t.replace(/^https?:\/\/([^/]+).*?([^/?]*)(\?.*)?$/,'$1/…/$2'));a.href=t;a.target='_blank';a.rel='noreferrer noopener';return a}));return p});if(low)c.scrollTop=c.scrollHeight;
  if(N)renderNow()}
@@ -215,6 +216,12 @@ const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m
 $('things').onclick=async()=>{const p=await(await fetch('/api/finds')).json();$('index').replaceChildren(...(p.length?p.map(q=>{const f=el('figure'),i=el('img'),c=el('figcaption');i.src='/api/find/'+q.id+'.jpg?t='+Math.round(q.last);i.loading='lazy';i.alt=q.name;c.append(el('b',q.name),el('div','seen '+q.times+' times, '+ago(q.last),'dim'));if(q.also.length)c.append(el('div','also called '+q.also.join(', '),'dim'));f.append(i,c);f.tabIndex=0;f.setAttribute('role','button');f.onclick=()=>openThing(q.id);f.onkeydown=e=>{if(e.key==='Enter')openThing(q.id)};return f}):[el('p','Nothing yet. It fills up while it drives.')]));$('tbox').showModal()};
 $('tbox').onclick=e=>{if(e.target===$('tbox'))$('tbox').close()};
 $('pbox').onclick=e=>{if(e.target===$('pbox'))$('pbox').close()};
+let asking='';
+function drawRovers(){const s=S;put($('rnote'),!s.connected?'Not on MRR now. Press Drive to connect, then choose.':s.rovers.length?'Asks MRR for it, like clicking it on the MRR page. If someone is on it already, they share it or take turns.':'MRR lists no rovers.');
+ list($('rlist'),s.rovers.map(r=>[r,asking,s.connected]),([r,a,up])=>{const b=el('button',null,r.here?'on':''),i=el('i');i.style.background=/^#[0-9a-f]{3,8}$/i.test(r.colour)?r.colour:'#555';b.disabled=r.here||!!r.no||!!a||!up;
+  b.append(i,el('b',r.name),el('span',r.battery!=null?Math.round(r.battery)+'%':'','dim'),el('small',a===r.id?'Asking for it':r.here?'It is on this one now':r.no?'Not possible: '+r.no:[r.people.length?'On it: '+r.people.join(', '):'Nobody on it',r.docked?'on its dock':'',r.about].filter(Boolean).join(', ')));
+  b.onclick=async()=>{asking=r.id;drawRovers();try{const j=await act('rover',{id:r.id});if(j.ok)$('rbox').close()}finally{asking='';drawRovers()}};return b})}
+$('rover').onclick=()=>{if(S){drawRovers();$('rbox').showModal()}};$('rclose').onclick=()=>$('rbox').close();$('rbox').onclick=e=>{if(e.target===$('rbox'))$('rbox').close()};
 $('gear').onclick=async()=>{await settings();$('sbox').showModal()};
 $('mform').onsubmit=e=>{e.preventDefault();act('mission',{text:$('mtext').value.trim()});$('mtext').value=''};
 $('cform').onsubmit=e=>{e.preventDefault();if($('ctext').value.trim())act('chat',{text:$('ctext').value});$('ctext').value=''};

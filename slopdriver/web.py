@@ -135,6 +135,8 @@ async def action(request):
             a.store.save({"run_mode": op, "auto_connect": True})
         elif op == "mission":
             a.new_mission(str(p.get("text", "")))
+        elif op == "rover":
+            await a.choose_rover(str(p.get("id", "")))
         elif op == "new_goal":
             a.end_goal()
         elif op == "settings":

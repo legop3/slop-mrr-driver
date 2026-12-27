@@ -855,3 +855,36 @@ def test_the_page_shows_what_the_camera_made_of_its_position(agent, monkeypatch)
     assert agent.picture(first["id"]) and agent.picture(999) is None         # kept as long as it knows the place
     agent._new_place()
     assert agent.sight is None
+
+
+def test_a_person_can_choose_the_rover(agent, monkeypatch):
+    m, bat, sent = agent.mrr, {"battery": {"full": 2068}}, []
+
+    async def call(event, payload, timeout=5):
+        sent.append((event, payload))
+        return {"success": True}
+
+    async def emit(*_, **__):
+        pass
+    monkeypatch.setattr(m, "call", call)
+    monkeypatch.setattr(m.sio, "emit", emit)
+
+    def choose(rid):
+        try:
+            asyncio.run(agent.choose_rover(rid))
+        except ValueError as e:
+            return str(e)
+    assert "Press Drive" in choose("WALL-E")
+    monkeypatch.setattr(type(m), "connected", True)
+    m.session = {"role": "user", "mode": "open", "socketId": "me", "assignment": {"roverId": "Splat"}, "roster": [
+        {"id": "Cozmo"}, {"id": "Splat", **bat, "turn": {"queue": [{"socketId": "me", "name": "Scoop"}]}},
+        {"id": "WALL-E", **bat, "turn": {"queue": [{"socketId": "x", "name": "caydu"}]}}, {"id": "Shut", **bat, "locked": True, "lockReason": "wheel off"}]}
+    m.rover = "Splat"
+    assert "not a Roomba" in choose("Cozmo") and "wheel off" in choose("Shut") and "no such" in choose("Nope")
+    assert choose("Splat") is None and not sent                 # it has that one
+    assert choose("WALL-E") is None and sent == [("session:requestControl", {"roverId": "WALL-E"})]
+    assert [r["people"] for r in agent.status()["rovers"]] == [[], [], ["caydu"], []]
+    m.session["mode"] = "admin"
+    assert "admins only" in choose("WALL-E") and len(sent) == 1
+    m.session["role"] = "admin"
+    assert m.closed() == ""

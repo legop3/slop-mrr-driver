@@ -467,12 +467,49 @@ class Agent:
             await self._settle(time.monotonic())
         return True
 
-    async def _leave(self):
-        """Let go of the rover, with its headlight off."""
-        if self.mrr.connected and self.mrr.permitted() and self.mrr.state.get("headlightOn"):
+    async def _lamp_off(self):
+        """Before it leaves a rover."""
+        if self.mrr.permitted() and self.mrr.state.get("headlightOn"):
             with contextlib.suppress(Exception):
                 await self.mrr.command("headlight", {"headlight": {"action": "off"}})
+
+    async def _leave(self):
+        await self._lamp_off()
         await self.mrr.disconnect()
+
+    async def choose_rover(self, rid):
+        """Ask the server for this rover, as a person does by clicking it in MRR. Raises if that can't be."""
+        m = self.mrr
+        if not m.connected or not m.session:
+            raise ValueError("Not connected to MRR. Press Drive first.")
+        rover = next((r for r in self.rovers() if r["id"] == rid), None)
+        if not rover:
+            raise ValueError("There is no such rover")
+        if rover["here"]:
+            return
+        if rover["no"]:
+            raise ValueError(f"{rover['name']}: {rover['no']}")
+        if m.rover:
+            await self.void("another rover was chosen")
+            await self._lamp_off()
+        await m.request_rover(rid)
+        self.event("rover", text=f"Asked for {rover['name']}")
+        await m.sio.emit("session:resync")
+
+    def rovers(self):
+        """The rovers to choose from: who is on them, and why one can't be had."""
+        m, s, out = self.mrr, self.mrr.session or {}, []
+        for r in m.roster:
+            rid, private = str(r.get("id")), r.get("private") or {}
+            no = ("not a Roomba, so it lacks the sensors to drive by" if not m.roomba(rid)
+                  else "locked" + (": " + str(r["lockReason"])[:80] if r.get("lockReason") else "") if r.get("locked")
+                  else "private" if private.get("enabled") and not private.get("open")
+                  else "MRR does not let it leave its rover now" if s.get("canLeaveRover") is False else m.closed())
+            queue = [q for q in (r.get("turn") or {}).get("queue") or () if isinstance(q, dict) and q.get("socketId") != s.get("socketId")]
+            out.append({"id": rid, "name": r.get("name") or rid, "colour": r.get("color") or "", "about": str(r.get("description") or "")[:120], "no": no, "here": rid == m.rover,
+                        "docked": (r.get("docking") or {}).get("phase") in ("charging", "docked"), "battery": (r.get("batteryState") or {}).get("percentDisplay"),
+                        "people": [str(q.get("name") or "somebody")[:24] for q in queue]})
+        return out
 
     async def _cancel_docking(self):
         """Homing runs on the rover itself and carries on by itself until told to stop.
@@ -832,7 +869,7 @@ class Agent:
         if not m.connected or m.session is None:
             return "Connecting to MRR"
         if not m.rover:
-            return "Waiting for a rover"
+            return "Waiting for a rover" + (", " + m.closed() if m.closed() else "")
         if not m.roomba(m.rover):
             return "Not a Roomba: waiting for one that is free"
         if self.cfg["run_mode"] == "drive" and not m.permitted():
@@ -1481,7 +1518,7 @@ class Agent:
         return {
             "phase": self.phase, "problem": self.problem, "connected": m.connected, "mode": c["run_mode"],
             "mission": c["mission_goal"], "mission_by": self.giver, "purpose": self.purpose if c["own_goals"] else None, "free_roam": FREE_ROAM, "nickname": c["nickname"], "auto_connect": c["auto_connect"],
-            "rover": m.info.get("name") or m.rover, "rovers": [{"id": r.get("id"), "name": r.get("name")} for r in m.roster],
+            "rover": m.info.get("name") or m.rover, "rovers": self.rovers(),
             "permitted": m.permitted(), "docked": m.docked() if m.rover else None, "battery": m.battery() if m.rover else None,
             "media": m.media, "frame_seq": m.frame_seq, "frame_age": round(time.monotonic() - m.frame_at, 1) if m.frame else None,
             "decision": self.decision, "decisions": self.decisions, "history": [{k: v for k, v in e.items() if k != "pose"} for e in self.history],

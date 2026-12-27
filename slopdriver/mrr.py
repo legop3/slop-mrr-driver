@@ -87,6 +87,12 @@ class MRR:
             return not self.roomba(self.assigned)
         return (self.session or {}).get("role") in ("admin", "lockdown")
 
+    def closed(self):
+        """Why the server gives this user no rover at all now, or ""."""
+        s = self.session or {}
+        ok = {"admin": ("admin", "lockdown"), "lockdown": ("lockdown",)}.get(s.get("mode"))
+        return "MRR is open to admins only now" if ok and s.get("role") not in ok else ""
+
     def left_out(self):
         s = self.session or {}
         return s.get("role") == "user" and not self.assigned and (s.get("assignment") or {}).get("status") != "waiting"
