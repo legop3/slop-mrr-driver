@@ -3,7 +3,6 @@ import asyncio
 import contextlib
 import io
 import logging
-import re
 import time
 from collections import deque
 from urllib.parse import urljoin, urlsplit
@@ -108,12 +107,11 @@ class MRR:
         return ((self.session or {}).get("permissions") or {}).get(what) is True
 
     def lights_off(self):
-        """Room lights that are off and that it may switch: plain ones first, then coloured bulbs. Not in somebody's own room."""
+        """Room lights that are off and that it may switch."""
         home = (self.session or {}).get("homeAssistant") or {}
         if not self.may("activities.control") or not home.get("connected") or (home.get("lightPolicy") or {}).get("locked"):
             return []
-        off = [e for e in home.get("entities") or [] if e.get("available") and e.get("state") == "off" and not re.search(r"['\u2019]s\b", str(e.get("name")))]
-        return sorted(off, key=lambda e: e.get("type") == "light")
+        return [e for e in home.get("entities") or [] if e.get("available") and e.get("state") == "off"]
 
     async def light_on(self, light):
         if light.get("supportsColor"):

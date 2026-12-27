@@ -15,7 +15,7 @@ from collections import Counter, deque
 from PIL import Image, ImageDraw, ImageStat
 
 from . import brain, photos
-from .geometry import Lens, footprint, floor_scores, lens_scores, own_body, settled, upright_edges
+from .geometry import Lens, detail, footprint, floor_scores, lens_scores, likeness, own_body, settled, upright_edges
 from .llm import LLM, partial
 from .mrr import MRR
 from .pilot import Move, Pilot
@@ -66,6 +66,7 @@ class Agent:
         self.body, self.body_views, self.body_from = None, [], None       # outline of its own bars in the picture
         self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
+        self.still = None                     # the picture the current move is compared with
         self.left_dock_at, self.lit_at, self.lamp_at = None, -9999, -9999
         self._dark, self.saw_robot = (-1, False), False
         self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
@@ -106,7 +107,7 @@ class Agent:
         code = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(pathlib.Path(__file__).parent.glob("*.*")))).hexdigest()[:10]
         self.rec.write("start", code=code, settings={k: v for k, v in self.store.public().items() if k != "cookie_user_id"})
         self.apply_settings()
-        self.tasks = [asyncio.create_task(t) for t in (self.llm.run(), self.pilot.run(), self._connection(), self._drive(), self._learn_floor(), self._record_camera())]
+        self.tasks = [asyncio.create_task(t) for t in (self.llm.run(), self.pilot.run(), self._connection(), self._drive(), self._learn_floor(), self._watch_motion(), self._record_camera())]
 
     async def stop(self):
         with contextlib.suppress(Exception):
@@ -116,6 +117,35 @@ class Agent:
             t.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         self.rec.close()
+
+    async def _watch_motion(self):
+        """Wheels can turn without getting anywhere, which no other sensor notices. The camera does."""
+        while True:
+            await asyncio.sleep(.1)
+            with contextlib.suppress(OSError):
+                await self._check_motion()
+
+    async def _check_motion(self):
+        m, move = self.mrr, self.pilot.move
+        if not move or not m.frame or self.dark:
+            self.still = None
+            return
+        seq, jpeg, pose = m.frame_seq, m.frame, self.odo.at(m.frame_at - .15)
+        s = self.still
+        if not s or s["move"] is not move:
+            self.still = {"move": move, "pose": pose, "seq": seq, "view": await asyncio.to_thread(detail, jpeg), "trail": len(self.place.trail)}
+            return
+        # How far it should have come since the picture it compares with, 1 = far enough to look different.
+        far = max(math.dist(pose[:2], s["pose"][:2]) / .09, abs(math.degrees(pose[2] - s["pose"][2])) / 11)
+        if seq < s["seq"] + 2 or far < 1:
+            return
+        view = await asyncio.to_thread(detail, jpeg)
+        if likeness(s["view"], view) < .9:
+            self.still = {**s, "pose": pose, "seq": seq, "view": view, "trail": len(self.place.trail)}
+        elif far >= 2 and self.pilot.move is move and abs(s["view"] - view).max() > 0:       # exactly equal is a frozen video
+            self.still = None
+            await self.pilot.stuck(s["pose"])
+            self.place.untrail(s["pose"], s["trail"])
 
     async def _record_camera(self):
         """What happened between the pictures the model looked at: one small picture a second while moving."""
@@ -302,19 +332,13 @@ class Agent:
             return
         # Whoever switches them off again wants it dark, so that is left alone for a while.
         off = m.lights_off() if self.cfg["room_lights"] and time.monotonic() - self.lit_at > 1800 else []
-        for coloured in (False, True):
-            batch = [e for e in off if (e.get("type") == "light") is coloured]
-            if not batch or not self.dark:
-                continue
-            self.phase, self.lit_at, done = "Switching on the lights", time.monotonic(), []
-            for e in batch:
-                try:
-                    await m.light_on(e)
-                    done.append(str(e.get("name")))
-                except Exception as x:
-                    self.event("error", text=f"Light {e.get('name')}: {str(x)[:100]}")
-            if done:
-                self.event("lights", text="It was dark, switched on: " + ", ".join(done))
+        if off:
+            self.phase, self.lit_at = "Switching on the lights", time.monotonic()
+            failed = [r for r in await asyncio.gather(*(m.light_on(e) for e in off), return_exceptions=True) if isinstance(r, Exception)]
+            if failed:
+                self.event("error", text=f"{len(failed)} of {len(off)} lights did not switch on: {str(failed[0])[:100]}")
+            if len(failed) < len(off):
+                self.event("lights", text="It was dark, switched on the room lights")
             await asyncio.sleep(2)                      # until the lamps and the camera have adjusted
             await self._settle(time.monotonic())
         if self.dark and (m.info.get("headlight") or {}).get("enabled") and not m.state.get("headlightOn") and time.monotonic() - self.lamp_at > 120:

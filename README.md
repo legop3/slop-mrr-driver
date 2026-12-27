@@ -57,6 +57,10 @@ Without a mission it chooses an overall goal for itself, like photographing ever
 
 People can suggest one ("slop, make it your goal to meet every robot"), and the dashboard has a button to make it pick another. Turn this off in Settings.
 
+### Knowing where it is
+
+It counts wheel turns. Wheels also turn when it is wedged under a stair or stuck on a cable, so during every move the camera checks that the view changes. If it does not, the move ends, the model is told it is stuck, and the distance that never happened is taken back.
+
 ### What is the model and what is code
 
 The model chooses every destination, turn and reverse. There is no path planner, obstacle avoider, wander mode or fallback driver. If the model stops answering, the rover stands still.

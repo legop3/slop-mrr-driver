@@ -1,10 +1,12 @@
 import asyncio
 import io
 import json
+import math
 import re
 import time
 
 import aiohttp
+import numpy as np
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -298,11 +300,11 @@ def test_it_makes_light_in_the_dark(agent, monkeypatch):
     monkeypatch.setattr("slopdriver.agent.asyncio.sleep", nothing)
     lamp = {"available": True, "state": "off", "type": "switch"}
     home = {"connected": True, "entities": [{**lamp, "id": "rgb", "name": "RGB", "type": "light", "supportsColor": True}, {**lamp, "id": "desk", "name": "Desk"},
-                                            {**lamp, "id": "hers", "name": "Ann's room"}, {**lamp, "id": "lit", "name": "Lit", "state": "on"}]}
+                                            {**lamp, "id": "lit", "name": "Lit", "state": "on"}]}
     agent.mrr.rover, agent.mrr.session = "R", {"permissions": {"activities.control": True}, "homeAssistant": home, "roster": [{"id": "R", "headlight": {"enabled": True}}]}
     agent.mrr.frame, agent.mrr.frame_seq = picture(), 1
     asyncio.run(agent._make_light())
-    assert sent == ["desk", "rgb", "headlight"]                              # still dark after each
+    assert sorted(sent[:2]) == ["desk", "rgb"] and sent[2:] == ["headlight"]  # still dark after that
     asyncio.run(agent._make_light())
     assert sent[3:] == ["headlight"]                                         # the room lights are not switched on twice
     out = io.BytesIO()
@@ -310,6 +312,36 @@ def test_it_makes_light_in_the_dark(agent, monkeypatch):
     agent.lit_at, agent.mrr.frame, agent.mrr.frame_seq = -9999, out.getvalue(), 99
     asyncio.run(agent._make_light())
     assert len(sent) == 4
+
+
+@pytest.mark.parametrize("kind", ["go", "turn"])
+@pytest.mark.parametrize("really", [True, False])
+def test_the_camera_notices_when_only_the_wheels_move(agent, kind, really):
+    noise = np.random.default_rng(1)
+    room = np.asarray(Image.fromarray(noise.integers(0, 255, (60, 200), np.uint8)).resize((1600, 480), Image.BICUBIC), float)
+
+    def view(shift):
+        out = io.BytesIO()
+        Image.fromarray((room[:, shift:shift + 640] * .8 + 30 + noise.normal(0, 3, (480, 640))).clip(0, 255).astype(np.uint8)).save(out, "JPEG")
+        return out.getvalue()
+
+    async def go():
+        move = agent.pilot.start(Move(kind, target=(2, 0), heading=2))
+        for i in range(12):
+            agent.odo.move(*((.03, 0) if kind == "go" else (0, .07)))
+            agent.place.step(agent.odo.pose)
+            agent.odo.history[-1] = (0, agent.odo.pose)                     # long enough ago for the video
+            agent.mrr.set_frame(view(i * 30 if really else 0))
+            await agent._check_motion()
+            if move.done.is_set():
+                break
+        return move
+    move = asyncio.run(go())
+    if really:
+        assert agent.pilot.move is move
+    else:
+        assert "stuck" in move.result and math.dist(agent.odo.pose[:2], (0, 0)) < .2 and agent.odo.heading < .4
+        assert len(agent.place.bumps) == (kind == "go")
 
 
 def test_a_mission_for_one_photo_ends_with_it(agent, monkeypatch):

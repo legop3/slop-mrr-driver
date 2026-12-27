@@ -101,6 +101,11 @@ class Odometry:
             if abs(s["distanceMm"]) < 600 and abs(s["angleDeg"]) < 180:
                 self.move(s["distanceMm"] / 1000, math.radians(s["angleDeg"]))
 
+    def correct(self, pose):
+        """The wheels turned but it did not get anywhere: it is still here."""
+        self.x, self.y, self.heading = pose
+        self.history.append((time.monotonic(), self.pose))
+
     def at(self, stamp):
         """Pose when a camera frame was taken."""
         for t, pose in reversed(self.history):
@@ -214,6 +219,11 @@ class Place:
     def step(self, pose):
         if not self.trail or math.dist(self.trail[-1], pose[:2]) > .12:
             self.trail = (self.trail + [(round(pose[0], 2), round(pose[1], 2))])[-1500:]
+
+    def untrail(self, pose, points):
+        """Take back the part of the trail that was only spinning wheels."""
+        self.trail = self.trail[:points]
+        self.step(pose)
 
     def bump(self, pose, side, kind="bumped"):
         a = pose[2] + {"front-left": .6, "front-right": -.6}.get(side, 0)

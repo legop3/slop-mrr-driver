@@ -66,6 +66,13 @@ class Pilot:
             m.result, m.ok = result, ok
             m.done.set()
 
+    async def stuck(self, pose):
+        """The camera says it has been standing still at pose while the wheels turned."""
+        self.odo.correct(pose)
+        if self.move and self.move.kind == "go":
+            self.place.bump(pose, "front")
+        await self.halt("the wheels kept turning but the picture stood still: it is stuck on something the bumper does not feel")
+
     async def halt(self, reason):
         self._finish(reason)
         await self._wheels(0, 0, force=True)
