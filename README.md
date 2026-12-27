@@ -102,7 +102,7 @@ The wheels lose track in every slip and shove. So each picture is compared with 
 
 The map also shows which floor it drove over, where it bumped into something, and where its touchless bumper sensed something it never touched. Things felt fade after 15 minutes, because robots and toys move on. All of it reaches the model as plain sentences; it still picks every move.
 
-Things it sees go into an index with small photos (the Things button), kept for good in `/data/finds`. The photos decide what is the same thing, since the model calls it something else in every other picture. People are left out.
+Things it sees go into an index with small photos (the Things button), kept for good in `/data/finds`. The photos decide what is the same thing, since the model calls it something else in every other picture. People are left out. Click a thing on the map or in the index to open it, and "Bigger" for a large map that can be moved and zoomed.
 
 Bumper or cliff sensors that are permanently on are detected and ignored once the rover has moved 25 cm with them still on. The dashboard lists them.
 

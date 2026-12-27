@@ -71,10 +71,17 @@ async def finds(request):
 
 
 async def find(request):
-    index, n = request.app["agent"].finds, int(request.match_info["id"])
-    if n not in index.items or not index.file(n).exists():
+    index, n, view = request.app["agent"].finds, int(request.match_info["id"]), request.query.get("view", "")
+    if n not in index.items or not (file := index.file(n, int(view) if view.isdecimal() else None)).exists():
         raise web.HTTPNotFound()
-    return web.FileResponse(index.file(n))
+    return web.FileResponse(file)
+
+
+async def about(request):
+    index, n = request.app["agent"].finds, int(request.match_info["id"])
+    if n not in index.items:
+        raise web.HTTPNotFound()
+    return web.json_response(index.about(n))
 
 
 async def live(request):
@@ -159,7 +166,7 @@ def make_app(agent):
     app.add_routes([web.get("/", page), web.get("/api/state", state), web.get("/api/settings", settings),
                     web.get("/api/live", live), web.get("/api/seen.jpg", seen),
                     web.get("/api/photos", album), web.get(r"/api/photo/{id:\d+}.jpg", photo),
-                    web.get("/api/finds", finds), web.get(r"/api/find/{id:\d+}.jpg", find),
+                    web.get("/api/finds", finds), web.get(r"/api/find/{id:\d+}.jpg", find), web.get(r"/api/find/{id:\d+}", about),
                     web.post("/api/action", action), web.get("/health", health)])
     return app
 

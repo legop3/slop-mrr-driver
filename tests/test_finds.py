@@ -71,3 +71,29 @@ def test_the_index_stays_small(tmp_path, monkeypatch):
         picture, (a,) = scene((thing(seed, [(250, 0, 0), (0, 250, 0), (0, 0, 250), (250, 250, 0)][seed - 3]), 100, 260))
         see(finds, picture, (f"toy {seed}", a))
     assert len(finds.items) == 2 and len(list(tmp_path.iterdir())) == 2
+
+
+def test_the_page_can_open_a_thing(tmp_path):
+    import asyncio
+
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from slopdriver.web import about, find
+
+    class Index:
+        items = {3: {}}
+        def about(self, n): return {"id": n, "photos": [1, 0]}
+        def file(self, n, view=None): return tmp_path / f"{n}-{1 if view is None else view}.jpg"
+    for view in (0, 1):
+        (tmp_path / f"3-{view}.jpg").write_bytes(b"%d" % view)
+
+    async def go():
+        app = web.Application()
+        app["agent"] = type("Agent", (), {"finds": Index()})()
+        app.add_routes([web.get(r"/api/find/{id:\d+}.jpg", find), web.get(r"/api/find/{id:\d+}", about)])
+        async with TestClient(TestServer(app)) as c:
+            assert (await (await c.get("/api/find/3")).json())["photos"] == [1, 0]
+            assert [await (await c.get("/api/find/3.jpg" + q)).read() for q in ("", "?view=0", "?view=x")] == [b"1", b"0", b"1"]
+            assert [(await c.get("/api/find/" + q)).status for q in ("4", "4.jpg", "3.jpg?view=7")] == [404] * 3
+    asyncio.run(go())

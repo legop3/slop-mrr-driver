@@ -158,7 +158,11 @@ class Finds:
         del self.items[n]
         self.db.execute("DELETE FROM finds WHERE id=?", (n,))
 
+    def about(self, n):
+        i = self.items[n]
+        return {"id": n, "name": self.name(n), "also": [k for k, _ in i["names"].most_common(4)[1:]], "first": i["first"], "last": i["last"],
+                "times": i["times"], "rover": i["rover"], "photos": sorted(range(len(i["views"])), key=lambda v: v != i["best"])}
+
     def list(self):
         """Newest first. A thing seen only once may have been a mistake."""
-        return [{"id": n, "name": self.name(n), "also": [k for k, _ in i["names"].most_common(4)[1:]], "first": i["first"], "last": i["last"],
-                 "times": i["times"], "rover": i["rover"]} for n, i in sorted(list(self.items.items()), key=lambda p: -p[1]["last"]) if i["times"] > 1]
+        return [self.about(n) for n, i in sorted(list(self.items.items()), key=lambda p: -p[1]["last"]) if i["times"] > 1]
