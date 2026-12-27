@@ -182,6 +182,26 @@ def choose_schema(n):
                  "choice": {"type": "integer", "minimum": 1, "maximum": n}, "why": _text(110), "done_when": _text(110), "say": _text(150)})
 
 
+REVIEW_SYSTEM = """You are the mind of a small robot (a Roomba with a camera) and look back at the overall goal you chose for yourself. Judge by your deeds, not by your wishes.
+achieved: what of the goal your deeds have brought, under 16 words, or "nothing". missing: what is really still missing, under 12 words, or "nothing".
+verdict: "reached" when your deeds did what the goal says, even if not perfectly; doing the same thing again adds nothing. "carry on" when something is missing that you can still do. "give up", when it is on offer: you have tried for long and got nowhere, or it can't be done here.
+say: one short, natural sentence telling the people in chat what came of your own goal, true to your deeds.
+Answer with JSON."""
+
+
+def review_schema(minutes):
+    """Giving up takes a real try first."""
+    return _obj({"achieved": _text(130), "missing": _text(100), "verdict": {"enum": ["reached", "carry on"] + ["give up"] * (minutes >= 30)}, "say": _text(150)})
+
+
+def progress(goal, done_when, minutes, deeds, seen):
+    return "\n".join(filter(None, [
+        f"Your goal: {goal}", f"It is reached when: {done_when}" if done_when else "",
+        f"You have been at it for {minutes} minutes.",
+        "Your deeds for it, oldest first:\n" + "\n".join(f"{n}. {d}" for n, d in enumerate(deeds, 1)) if deeds else "You have no photos, notes or looks up to show for it.",
+        "Things you saw lately: " + "; ".join(seen) if seen else ""]))
+
+
 def reflect(name, *, notes=(), robots="", seen=(), chat=(), wish=""):
     """What it knows when it picks a goal."""
     return "\n".join(filter(None, [
@@ -294,7 +314,7 @@ def _side(box, half):
     return "straight ahead" if abs(b) < 10 else f"{abs(b)} degrees {'left' if b > 0 else 'right'}"
 
 
-def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", seen=None, hints=(), giver="", purpose="", half=55, around=(), album=()):
+def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", seen=None, hints=(), giver="", purpose="", half=55, around=(), album=(), can=("go", "turn_left", "turn_right")):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            (f"MISSION from {giver or 'your operator'}: " + mission) if mission else
@@ -326,7 +346,10 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
     if seen and seen.get("things"):
         out.append("In the picture, nearest first: " + ", ".join(f"{t['label']} ({_side(t['bbox_2d'], half)})" for t in seen["things"]) + ".")
     if seen and seen.get("open_floor"):
-        free = [w for k, w in (("left", "on the left"), ("middle", "in the middle"), ("right", "on the right")) if seen["open_floor"][k]]
+        # Left to work out which turn leads there, it picks the wrong one nearly half the time.
+        # Told of a turn when it could drive, it only turns.
+        ways = {k: f" (to your {k}: " + ("go there" if "go" in can else f"turn_{k}") + ")" for k in ("left", "right") if {"go", f"turn_{k}"} & set(can)}
+        free = [w + ways.get(k, "") for k, w in (("left", "on the left"), ("middle", "in the middle"), ("right", "on the right")) if seen["open_floor"][k]]
         out.append("Open floor to drive on: " + ", ".join(free) + "." if free else "There is no open floor ahead: turn or back up.")
     if seen and "goal_in_view" in seen:
         if seen["goal_in_view"]:

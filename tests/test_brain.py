@@ -109,3 +109,13 @@ def test_turn_to_offers_only_what_it_remembers():
     text = brain.situation(mission="", name="L", history=[], chat=[], sensors=[], place=[], battery="", around=around)
     assert "90 degrees left: metal stairs (1.5 m)" in text and "140 degrees right: a couch (3.0 m)" in text
     assert brain.parse('{"plan": "p", "act": "turn_to", "what": "a couch"}', ["turn_to"])["what"] == "a couch"
+
+
+def test_open_floor_says_which_way_leads_there():
+    def text(*can):
+        return brain.situation(mission="", name="L", history=[], chat=[], sensors=[], place=[], battery="", can=can,
+                               seen={"things": [], "open_floor": {"left": True, "middle": True, "right": False}})
+    assert "on the left (to your left: go there), in the middle." in text("go", "turn_left", "turn_right")
+    assert "on the left (to your left: turn_left), in" in text("turn_left", "turn_right", "back_up")
+    assert "on the left (to your left: go there), in" in text("go")
+    assert "on the left, in the middle." in text("back_up")

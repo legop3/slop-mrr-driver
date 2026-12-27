@@ -748,3 +748,20 @@ def test_it_knows_how_long_it_has_been_at_it(agent):
     assert "12 actions" in text and "cardboard box 12 times" in text
     agent.new_mission("another")
     assert not agent._so_far()
+
+
+def test_it_looks_back_at_its_goal_and_ends_it_when_reached(agent, monkeypatch):
+    review = lambda verdict: {"achieved": "saw the lights", "missing": "nothing", "verdict": verdict, "say": "That was the ceiling."}
+    said = script(agent, monkeypatch, review("carry on"), review("reached"))
+    agent.purpose = {"goal": "Look at the ceiling", "why": "fun", "since": time.time() - 400}
+    asyncio.run(agent._review_goal())                           # nothing done for it yet, so nothing to judge
+    assert "reviewed" not in agent.purpose
+    agent._deed("looked up and saw: beams")
+    asyncio.run(agent._review_goal())
+    assert agent.purpose["reviewed"] and said == []
+    agent._deed("looked up and saw: lamps")
+    asyncio.run(agent._review_goal())                           # just did
+    assert agent.purpose
+    agent.purpose["reviewed"] -= 400
+    asyncio.run(agent._review_goal())
+    assert agent.purpose is None and said == ["That was the ceiling."] and "ceiling" in agent.store.get("past_goals")

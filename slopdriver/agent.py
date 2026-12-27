@@ -227,6 +227,35 @@ class Agent:
         self.purpose, self.goal_after = None, 0
         self.store.put("purpose", "null")
 
+    def _deed(self, text):
+        """Something that may count toward its overall goal."""
+        if self.purpose and not self.cfg["mission_goal"]:
+            self.purpose["deeds"] = (self.purpose.get("deeds", []) + [text[:160]])[-12:]
+            self.purpose["news"] = self.purpose.get("news", 0) + 1
+            self.store.put("purpose", json.dumps(self.purpose))
+
+    async def _review_goal(self):
+        """Now and then it looks back at its overall goal and says whether it is reached. Mid-drive it never thinks of that."""
+        p = self.purpose
+        if not p or not self.cfg["own_goals"] or self.cfg["mission_goal"] or self.cfg["run_mode"] != "drive":
+            return
+        idle = time.time() - max(p["since"], p.get("reviewed", 0))
+        if idle < 300 or idle < 1200 and not p.get("news"):
+            return
+        self.phase = "Reviewing its goal"
+        minutes = round((time.time() - p["since"]) / 60)
+        text = brain.progress(p["goal"], p.get("done_when", ""), minutes, p.get("deeds", []), list(dict.fromkeys(self.sights))[-1:-40:-5])
+        d = json.loads(await self.llm.see(brain.REVIEW_SYSTEM, text, [], brain.review_schema(minutes), 250, .2))
+        if p is not self.purpose:
+            return
+        self.event("goal_review", text=p["goal"], **{k: d[k] for k in ("achieved", "missing", "verdict")})
+        if d["verdict"] == "carry on":
+            p["reviewed"], p["news"] = time.time(), 0
+            self.store.put("purpose", json.dumps(p))
+        else:
+            self.end_goal()
+            await self._say(d["say"], True)
+
     async def _maybe_choose_goal(self, wish=""):
         """What it wants to do with itself. How is up to the driving decisions."""
         if (not self.cfg["own_goals"] or self.purpose or self.cfg["mission_goal"] or self.cfg["run_mode"] != "drive"
@@ -242,7 +271,7 @@ class Agent:
         ideas = [i for i in ideas if i["goal"] not in past] or ideas
         listed = "\n".join(f"{n}. {i['goal']}" for n, i in enumerate(ideas, 1))
         d = json.loads(await self.llm.see(brain.CHOOSE_SYSTEM, text + "\nYour ideas:\n" + listed + ("\nChoose idea 1 unless it is unkind." if wish else ""), [], brain.choose_schema(len(ideas)), 330, .3))
-        self.purpose = {"goal": ideas[max(1, min(len(ideas), d["choice"])) - 1]["goal"], "why": d["why"], "since": time.time()}
+        self.purpose = {"goal": ideas[max(1, min(len(ideas), d["choice"])) - 1]["goal"], "why": d["why"], "done_when": d["done_when"], "since": time.time(), "deeds": []}
         self.store.put("purpose", json.dumps(self.purpose))
         self.event("goal", text=self.purpose["goal"], why=d["why"], ideas=[i["goal"] for i in ideas])
         await self._say(d["say"], True)
@@ -642,7 +671,7 @@ class Agent:
         return brain.situation(
             mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h,
             chat=self._chat(), sensors=out, place=self.place.describe(pose), around=self._around(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said,
-            album=[(caption[:70], round((time.monotonic() - t) / 60)) for caption, t in reversed(self.taken)], half=half, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
+            album=[(caption[:70], round((time.monotonic() - t) / 60)) for caption, t in reversed(self.taken)], half=half, can=self.actions(), robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
 
     def _around(self, pose):
         return self.place.recall(pose, min(self.lens.hfov, 150) / 2)
@@ -678,6 +707,7 @@ class Agent:
                     await self._make_light()
                 await self._take_requests()
                 await self._maybe_choose_name()
+                await self._review_goal()
                 await self._maybe_choose_goal()
                 await self._decide()
                 errors = 0
@@ -1082,6 +1112,7 @@ class Agent:
                                                     brain.LOOK_UP_SCHEMA, 90, .2))["saw"]
                 self.sights.append(saw)
                 result = "up there: " + saw
+                self._deed("looked up and saw: " + saw)
                 finished = re.search(r"\blook(ing)? up\b", self.cfg["mission_goal"], re.I) and saw
             elif a == "laser":
                 self.last_laser, self.laser_on = time.monotonic(), True
@@ -1114,12 +1145,16 @@ class Agent:
                         result = "dance interrupted: " + move.result
                         break
             elif a == "note":
-                result = "noted" if self.store.remember(d["text"]) else "you have that in your notebook already, or it says too little"
+                kept = self.store.remember(d["text"])
+                result = "noted" if kept else "you have that in your notebook already, or it says too little"
+                if kept:
+                    self._deed("noted: " + d["text"])
             elif a == "take_photo":
                 number = self._keep(self.view, d["caption"])
                 result = "it is in your album" if number else "could not save it"
                 if number:
                     self.taken.append((d["caption"], time.monotonic()))
+                    self._deed("took a photo: " + d["caption"])
                 if number and re.search(r"\b(photo|picture|pic|snapshot)\b", self.cfg["mission_goal"], re.I):
                     finished = d["caption"] or "Photo taken."       # offered only with the goal in sight
                 elif number and self.cfg["photos"]:
