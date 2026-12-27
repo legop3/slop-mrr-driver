@@ -22,13 +22,14 @@ The model needs about 3.7 GB of free GPU memory. The container is capped at 3 GB
 
 It only takes Roombas: rovers that report a Roomba battery and have wheel encoders, bumpers and proximity sensors. Anything else is left alone, even if MRR assigns it.
 
-The model gets the current camera picture and a short plain-text description of its situation, and answers with one action. That takes about 3.5 seconds when exploring and 5 on a mission:
+The model gets the current camera picture and a short plain-text description of its situation, and answers with one action. That takes about 5 seconds:
 
 | Action | What the model decides |
 | --- | --- |
 | `approach` | Points at a thing in the picture; the rover drives up to it |
 | `go` | Points at a spot of open floor; the rover drives there |
 | `turn_left`, `turn_right` | How many degrees to spin on the spot |
+| `turn_to` | Picks something it remembers outside the picture; the rover turns to face it |
 | `back_up` | How many centimetres to reverse |
 | `look_around` | Spin a full circle, then choose a direction from the pictures |
 | `push` | Boxes a light, loose thing in front of it; the rover shoves it half a metre |
@@ -85,7 +86,7 @@ A mission only ends when a second, separate look at the picture agrees that the 
 
 ### Camera
 
-Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. It adds up the evidence from several turns and accepts the answer once no single turn could change it. Then it does the same for the camera's height and tilt, from how fast the floor streams past on straight drives. Both are saved per rover, and rovers with the same camera tilt hardware share the lens. Until then it assumes 110 degrees and 10 cm. These numbers matter: with the height set to twice the real one, everything looks twice as far away and it drives into things.
+Rovers have very different lenses. The driver measures the lens by itself: when the model turns the rover, it compares the picture before and after with the measured angle. It adds up the evidence from several turns and accepts the answer once no single turn could change it. Then it does the same for the camera's height and tilt, from how fast the floor streams past on straight drives. Both are saved per rover, and rovers with the same camera tilt hardware share the lens and the height. Until then it assumes 110 degrees and 10 cm. These numbers matter: with the height set to twice the real one, everything looks twice as far away and it drives into things.
 
 The camera is levelled whenever it takes over a rover, because whoever drove before may have left it tilted.
 

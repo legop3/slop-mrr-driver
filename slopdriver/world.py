@@ -208,27 +208,22 @@ class Place:
         return first
 
     def recall(self, pose, half):
-        """What it knows is around but outside the picture, whose edges are `half` degrees off centre.
+        """What it knows is around but outside the picture, whose edges are `half` degrees off centre: [(bearing, what)].
 
         Only outside: told what it saw where it is looking now, it repeats that instead of looking.
         """
         def outside(b):
             return abs(math.remainder(b, 360)) > half
-        lines = []
         spin = next((s for s in reversed(self.spins) if math.dist(s[:2], pose[:2]) < 1), None)
         if spin:
             views = [(math.degrees(h - pose[2]), text) for h, text in spin[2]]
-            views = [f"{angle_words(b)}: {text}" for b, text in views if text and outside(b)]
-            if views:
-                lines.append("From your full circle here you know what is outside this picture: " + "; ".join(views) + ".")
+            return [(math.remainder(b, 360), text) for b, text in views if text and outside(b)]
         near = []
         for name, (x, y, n) in self.memory.items():
             b, d = self.relative(pose, x, y)
-            if n > 1 and d < 6 and outside(b):          # seen once may have been a mistake
-                near.append((d, f"{name} {angle_words(b)}, {d:.0f} m" if d > .7 else f"{name} right beside you"))
-        if near and not spin:
-            lines.append("Outside this picture, from memory: " + "; ".join(t for _, t in sorted(near)[:5]) + ".")
-        return lines
+            if n > 1 and .3 < d < 6 and outside(b):          # seen once may have been a mistake
+                near.append((d, math.remainder(b, 360), name))
+        return [(b, name) for _, b, name in sorted(near)[:5]]
 
     def landmark(self, name, x, y):
         name = name.strip().lower()[:40]

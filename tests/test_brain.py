@@ -104,7 +104,7 @@ def test_told_when_the_goal_is_as_near_as_it_gets():
 
 
 def test_looking_knows_nothing_of_the_past_and_deciding_lists_nothing():
-    assert "Mission" not in brain.eyes("") and set(brain.eyes_schema("")["properties"]) == {"things"}
+    assert "Mission" not in brain.eyes("") and set(brain.eyes_schema("")["properties"]) == {"things", "open_floor"}
     assert all("things" in o["properties"] for o in brain.eyes_schema("find it")["anyOf"])
     assert all("things" not in o["properties"] for o in brain.schema(["go", "turn_left"])["anyOf"])
 
@@ -112,3 +112,12 @@ def test_looking_knows_nothing_of_the_past_and_deciding_lists_nothing():
 def test_views_are_kept_without_the_old_direction():
     d = brain.parse('{"A": "Behind-left: a couch.", "B": "left shoe, wall", "plan": "p", "act": "face", "view": "A"}', ["face"], ["A", "B"])
     assert d["views"] == {"A": "a couch", "B": "left shoe, wall"}
+
+
+def test_turn_to_offers_only_what_it_remembers():
+    around = [(90.0, "metal stairs"), (-140.0, "a couch")]
+    o = brain.schema(["turn_to"], around=around)["anyOf"][0]["properties"]
+    assert o["what"]["enum"] == ["metal stairs", "a couch"]
+    text = brain.situation(mission="", name="L", history=[], chat=[], sensors=[], place=[], battery="", around=around)
+    assert "90 degrees left: metal stairs" in text and "140 degrees right: a couch" in text
+    assert brain.parse('{"plan": "p", "act": "turn_to", "what": "a couch"}', ["turn_to"])["what"] == "a couch"

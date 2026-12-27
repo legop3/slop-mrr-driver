@@ -367,16 +367,19 @@ class Agent:
             self.camera_task = asyncio.create_task(self.mrr.camera(rid))
             self.event("rover", text=f"Driving {self.mrr.info.get('name') or rid}")
 
+    def _built(self, rid):
+        """Nothing names the camera, but rovers built alike have the same tilt hardware. "" if unknown."""
+        servo = next((r for r in self.mrr.roster if str(r.get("id")) == rid), {}).get("cameraServo") or {}
+        built = [servo.get(k) for k in ("pin", "minPulseUs", "maxPulseUs", "minAngle", "maxAngle")]
+        return json.dumps(built) if servo.get("enabled") and None not in built else ""
+
     def _saved_lens(self, rid):
         """Its measured lens, or that of a rover with the same camera.
 
         A new rover then sees right from the start, without measuring first.
         """
-        info = next((r for r in self.mrr.roster if str(r.get("id")) == rid), {})
-        # Nothing names the camera, but rovers built alike have the same tilt hardware.
-        servo = info.get("cameraServo") or {}
-        built = [servo.get(k) for k in ("pin", "minPulseUs", "maxPulseUs", "minAngle", "maxAngle")]
-        shared = "camera:" + json.dumps(built) if servo.get("enabled") and None not in built else None
+        built = self._built(rid)
+        shared = built and "camera:" + built
         mine = json.loads(self.store.get("lens:" + rid) or "null")
         if mine and mine[2:]:
             if shared and not self.store.get(shared):
@@ -591,7 +594,10 @@ class Agent:
         self.chat_seen = m.chat_seq
         return brain.situation(
             mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h,
-            chat=self._chat(), sensors=out, place=self.place.describe(pose) + self.place.recall(pose, half), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
+            chat=self._chat(), sensors=out, place=self.place.describe(pose), around=self._around(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said, half=half, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
+
+    def _around(self, pose):
+        return self.place.recall(pose, min(self.lens.hfov, 150) / 2)
 
     def _so_far(self):
         """The longer story its last few actions don't show."""
@@ -740,8 +746,14 @@ class Agent:
                 self.place.landmarks.pop(brain.GOAL)            # it went there, and that was not it
         replying = self._addressed()
         talk = replying or time.monotonic() - self.last_said > self._chattiness()
+        around = [] if scan or self.mrr.docked() else self._around(pose)
+        if around and "turn_left" in actions:
+            # It knows what is where, so it can name what it wants to face. With the plain turns
+            # next to it, it mixes up left and right; and another circle would show the same.
+            circled = any(math.dist(s[:2], pose[:2]) < 1 for s in self.place.spins)
+            actions = [a for a in actions if not (circled and a in ("turn_left", "turn_right", "look_around"))] + ["turn_to"]
         text = self._situation(pose, views, seen, list(self.said)[-5:] if talk and not replying and not scan else ())
-        shape = brain.schema(actions, list(headings), seen and seen.get("goal_in_view"), talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"))
+        shape = brain.schema(actions, list(headings), seen and seen.get("goal_in_view"), talk, self.cfg["photos"], self._places(), self.mrr.state.get("headlightOn"), around)
         answer = await self.llm.see(brain.SYSTEM, text, pictures, shape, 340 if scan else 330)
         d = brain.parse(answer, actions, list(headings), seen)
         self.sights.append(d["see"][:120])
@@ -934,6 +946,9 @@ class Agent:
             want = headings[d["view"]]
             here = self.odo.heading
             await self._move(d, Move("turn", heading=here + math.remainder(want - here, math.tau)))
+        elif a == "turn_to":
+            bearing = next((b for b, what in self._around(pose) if what == d["what"]), 0)
+            await self._move(d, Move("turn", heading=pose[2] + math.radians(bearing)))
         elif a == "return_to":
             self.used[a] = time.monotonic()
             spot = self.place.landmarks.get(d["place"], (0, 0))
@@ -1190,6 +1205,13 @@ class Agent:
         scores = await asyncio.to_thread(floor_scores, before, now[1], forward, math.degrees(h1 - h0), self.lens)
         if not scores or rid != m.rover:
             return
+        # A high camera looking down and a low one looking up see nearly the same floor go by.
+        # Rovers built alike have it at the same height, which leaves only the tilt to find.
+        height = json.loads(self.store.get("height:" + self._built(rid)) or "null")
+        if height:
+            scores = {k: v for k, v in scores.items() if k[0] == height}
+            if not scores:
+                return
         self.floor_drives.append(scores)
         found = settled(list(self.floor_drives), 12, 1)
         if found:

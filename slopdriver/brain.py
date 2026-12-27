@@ -17,6 +17,7 @@ HOW TO DRIVE
 - approach: drive up to a thing you can see. Give bbox_2d, the box [x1, y1, x2, y2] tightly around the thing in the picture. The robot turns to face it, drives there and stops just short. Always use this when what you want is in the picture; repeat it until you are next to the thing.
 - go: drive to a spot of open FLOOR, to explore or get past something. "to" names the spot, like "doorway" or "floor left of the chair". The straight line from the bottom middle of the picture to the spot must be clear floor, wider than the robot, so stay well away from corners, legs, robots and soft things: leave at least one robot width between the spot and anything on the floor. Choose x,y so that you pass every thing you listed with a robot width to spare. Aim far, y 530 to 620, whenever the floor is open: short hops waste time.
 - turn_left / turn_right: spin on the spot by some degrees. The camera only looks forward, so turn only to see directions that are not in the picture. To reach something at the side of the picture, use go or approach: they turn by themselves. 90 is a quarter turn, 180 faces backwards.
+- turn_to: turn to face something you know is outside the picture. Give its text exactly. Surer than turn_left and turn_right.
 - back_up: reverse some centimetres. You cannot see behind you. Use it after a bump, then turn away.
 - look_around: spin a full circle and get pictures of every direction. Use it when what you are looking for is not in view, when you enter a new room, when you don't know where to go, or after two failed moves.
 - look_up: tilt the camera up for a moment to see what is above: shelves, table tops, screens, signs, faces. Costs a few seconds.
@@ -80,10 +81,11 @@ ARGS = {
     "honk": {}, "dance": {}, "new_goal": {}, "note": {"text": _text(110)}, "mark": {"name": _text(30)},
     "tune": {"notes": {"type": "array", "items": _int(48, 84), "minItems": 4, "maxItems": 12}, "beat": _int(6, 32)},
     "return_to": {"place": _text(40)},
+    "turn_to": {"what": _text(80)},
 }
 
 
-def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=(), lit=None):
+def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=(), lit=None, around=()):
     """One JSON shape per action. goal_seen is None without a mission, else the answer from look()."""
     if headings:
         # Describing every view before choosing keeps it from picking blind.
@@ -100,6 +102,7 @@ def schema(actions, headings=(), goal_seen=None, talk=True, photo=False, places=
         # After a separate look the goal is already boxed.
         args = ({} if goal_seen and a in ("approach", "push") else
                 {"place": {"type": "string", "enum": list(places)}} if a == "return_to" else
+                {"what": {"type": "string", "enum": [w for _, w in around]}} if a == "turn_to" else
                 {"on": {"const": not lit}} if a == "headlight" and lit is not None else ARGS[a])
         shapes.append(_obj({"plan": _text(150),
                             "act": {"const": a}, **args, **({"say": _text(180), **({"photo": {"type": "boolean"}} if photo else {})} if talk else {})}))
@@ -125,7 +128,9 @@ def boxes(things):
 def eyes(mission, robots=""):
     look = ("things: the 3 things standing on the floor that are nearest to you or in your path, nearest first, each with its bbox_2d, "
             "the box [x1, y1, x2, y2] tightly around all of it down to where it meets the floor. Count walls, furniture, pipes, "
-            "flat low things and small things, but not the floor itself, rugs or your own arms.")
+            "flat low things and small things, but not the floor itself, rugs or your own arms. "
+            "open_floor: for the left, middle and right of the picture, is there bare floor reaching at least a metre away from you, "
+            "with nothing standing on it?")
     if not mission:
         return (robots + "\n" if robots else "") + look
     return ((robots + "\n" if robots else "") + f'Mission: "{mission}". '
@@ -136,10 +141,11 @@ def eyes(mission, robots=""):
 
 
 def eyes_schema(mission):
+    first = {"things": THINGS, "open_floor": _obj({k: {"type": "boolean"} for k in ("left", "middle", "right")})}
     if not mission:
-        return _obj({"things": THINGS})
-    return {"anyOf": [_obj({"doubt": _text(130), "goal_in_view": {"const": False}, "things": THINGS}),
-                      _obj({"doubt": _text(130), "goal_in_view": {"const": True}, "bbox_2d": _BOX, "things": THINGS})]}
+        return _obj(first)
+    return {"anyOf": [_obj({"doubt": _text(130), "goal_in_view": {"const": False}, **first}),
+                      _obj({"doubt": _text(130), "goal_in_view": {"const": True}, "bbox_2d": _BOX, **first})]}
 
 
 def check(mission, hints, robots=""):
@@ -289,16 +295,17 @@ def describe_action(d):
             "turn_left": lambda: f"turn_left {d['degrees']}", "turn_right": lambda: f"turn_right {d['degrees']}",
             "back_up": lambda: f"back_up {d['cm']} cm", "wait": lambda: f"wait {d['seconds']} s",
             "headlight": lambda: "headlight " + ("on" if d["on"] else "off"),
-            "note": lambda: "note: " + d["text"], "mark": lambda: "mark: " + d["name"], "return_to": lambda: "return_to: " + d["place"],
+            "turn_to": lambda: "turn_to: " + d["what"], "note": lambda: "note: " + d["text"], "mark": lambda: "mark: " + d["name"], "return_to": lambda: "return_to: " + d["place"],
             "face": lambda: f"face view {d['view']}"}.get(a, lambda: a)()
 
 
-def _side(box):
-    x = (box[0] + box[2]) / 2
-    return "on the left" if x < 350 else "on the right" if x > 650 else "in the middle"
+def _side(box, half):
+    """Where a box is, in the degrees the turns are measured in. half = degrees from the middle to the edge of the picture."""
+    b = round((.5 - (box[0] + box[2]) / 2000) * 2 * half / 5) * 5
+    return "straight ahead" if abs(b) < 10 else f"{abs(b)} degrees {'left' if b > 0 else 'right'}"
 
 
-def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", views=None, seen=None, hints=(), giver="", purpose=""):
+def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", views=None, seen=None, hints=(), giver="", purpose="", half=55, around=()):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            (f"MISSION from {giver or 'your operator'}: " + mission) if mission else
@@ -314,6 +321,8 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
         out.append("What you did, oldest first. This is the past, not what is in the picture:")
         out += [f"{i}. {h['did']} -> {h['result']}" for i, h in enumerate(history, 1)]
     out += place
+    if around:
+        out.append("What you know is around you, outside this picture: " + "; ".join(f"{abs(round(b / 5) * 5)} degrees {'left' if b > 0 else 'right'}: {w}" for b, w in around) + ".")
     if chat:
         out.append("Chat:")
         out += [("NEW " if m["new"] else "") + f"{m['name']}: {m['text']}" for m in chat]
@@ -330,12 +339,16 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
                    "the one with a doorway or long open floor leading somewhere you have not been.")
     else:
         if seen and seen.get("things"):
-            out.append("In the picture, nearest first: " + ", ".join(f"{t['label']} ({_side(t['bbox_2d'])})" for t in seen["things"]) + ".")
+            out.append("In the picture, nearest first: " + ", ".join(f"{t['label']} ({_side(t['bbox_2d'], half)})" for t in seen["things"]) + ".")
+        if seen and seen.get("open_floor"):
+            free = [w for k, w in (("left", "on the left"), ("middle", "in the middle"), ("right", "on the right")) if seen["open_floor"][k]]
+            out.append("Open floor to drive on: " + ", ".join(free) + "." if free else "There is no open floor ahead: turn or back up.")
         if seen and "goal_in_view" in seen:
             if seen["goal_in_view"]:
-                out.append("What your mission needs IS in the picture, " + _side(seen["bbox_2d"]) +
+                out.append("What your mission needs IS in the picture, " + _side(seen["bbox_2d"], half) +
                            ". If you are next to it, or can get no closer, the mission is finished: done. Otherwise approach drives up to it.")
             else:
-                out.append("What your mission needs is NOT in the picture. " + seen["doubt"] + " Work out where it could be and go there or look around.")
+                out.append("What your mission needs does not seem to be in the picture. " + seen["doubt"] + " If it is in what you know is around you, turn_to that. "
+                           "Otherwise work out where it could be and go there.")
         out.append("The picture is what you see right now. Decide your next action.")
     return "\n".join(out)
