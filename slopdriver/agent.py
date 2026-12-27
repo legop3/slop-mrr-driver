@@ -72,6 +72,7 @@ class Agent:
         self.tally = Counter(forward=0, bumps=0, refused=0)
         self.seconds = deque(maxlen=50)
         self.album, self.view = photos.Album(store.db, pathlib.Path(data_dir) / "photos"), None       # view = the picture it is deciding on
+        self.taken = deque(maxlen=4)          # the photos it meant to take, not the ones that went along with chat
         self.epoch = 0                        # bumped whenever pending decisions become void
         self.tasks, self.camera_task = [], None
 
@@ -585,7 +586,7 @@ class Agent:
         return brain.situation(
             mission=self.cfg["mission_goal"], purpose=(self.purpose or {}).get("goal", "") if self.cfg["own_goals"] else "", name=self.cfg["nickname"], history=h,
             chat=self._chat(), sensors=out, place=self.place.describe(pose), around=self._around(pose), battery=battery, extra=extra, seen=seen, hints=list(self.hints), giver=self.giver, said=said,
-            album=[(p["caption"][:70], round((time.time() - p["ts"]) / 60)) for p in self.album.list(4) if time.time() - p["ts"] < 6 * 3600], half=half, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
+            album=[(caption[:70], round((time.monotonic() - t) / 60)) for caption, t in reversed(self.taken)], half=half, robots=self._robots_in_mission() or (self._robots() if self.saw_robot else ""))
 
     def _around(self, pose):
         return self.place.recall(pose, min(self.lens.hfov, 150) / 2)
@@ -1060,6 +1061,8 @@ class Agent:
             elif a == "take_photo":
                 number = self._keep(self.view, d["caption"])
                 result = "it is in your album" if number else "could not save it"
+                if number:
+                    self.taken.append((d["caption"], time.monotonic()))
                 if number and re.search(r"\b(photo|picture|pic|snapshot)\b", self.cfg["mission_goal"], re.I):
                     finished = d["caption"] or "Photo taken."       # offered only with the goal in sight
                 elif number and self.cfg["photos"]:
