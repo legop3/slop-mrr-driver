@@ -49,7 +49,7 @@ async def settings(request):
 
 async def seen(request):
     """By number, so that the page never gets another picture than the marks it has."""
-    data = dict(request.app["agent"].pictures).get(int(request.query["id"]) if request.query.get("id", "").isdecimal() else 0)
+    data = request.app["agent"].picture(int(request.query["id"]) if request.query.get("id", "").isdecimal() else 0)
     if data is None:
         raise web.HTTPNotFound()
     return web.Response(body=data, content_type="image/jpeg")

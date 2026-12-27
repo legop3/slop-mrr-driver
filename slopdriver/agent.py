@@ -21,7 +21,7 @@ from .llm import LLM, partial
 from .mrr import MRR
 from .pilot import Move, Pilot
 from .recorder import Recorder
-from .revisit import Views, features
+from .revisit import Views, common, features
 from .store import FREE_ROAM
 from .world import LIGHTS, VAGUE, Contacts, Near, Odometry, Place, colour_name
 
@@ -56,6 +56,7 @@ class Agent:
         self.doing = None                     # the action being carried out, or the last one, and the picture it came from
         self.lens = Lens()
         self.views, self.fixes = Views(CAMERA_AHEAD), deque(maxlen=200)     # places it knows by sight; (degrees, metres) the wheels were off
+        self.sight = None                     # for the dashboard: what the camera made of its position in the last picture
         self.lens_turns = deque(maxlen=12)
         self.chat_read, self.last_said, self.said = 0, time.monotonic(), deque(maxlen=12)
         self.last_photo = -99
@@ -163,18 +164,39 @@ class Agent:
         view = features(jpeg, self.body)
         return view and (view, self.views.find(view, self.lens))
 
-    def _locate(self, sight, pose):
+    async def _sight(self, jpeg, shown, small):
+        """_recognise, and what the dashboard shows of it: the best match, and the points it rests on."""
+        known = len(self.views.kept)
+        sight = await asyncio.to_thread(self._recognise, jpeg)
+        note = shown["id"], time.monotonic(), await asyncio.to_thread(resize, small, 480)
+        report = {"id": shown["id"], "known": known, "matches": 0}
+        if not sight:
+            report["why"] = "camera not measured yet" if not self.lens_locked or self.body is None else "too little to see in this picture"
+        elif sight[1]:
+            old, votes, yaw, _, _ = max(sight[1], key=lambda f: f[1])
+            points = await asyncio.to_thread(common, old[0], sight[0], self.lens)
+            report.update(matches=len(sight[1]), votes=votes, points=points, heading=old[3] + yaw, at=[round(v, 3) for v in old[1:4]])
+            if old[6]:
+                report.update(old=old[6][0], age=round(time.monotonic() - old[6][1]))
+        if self.shown is shown:
+            self.sight = report
+        return sight, note
+
+    def _locate(self, sight, pose, note=None):
         """Put the rover where the camera shows it is, when the wheels have it wrong."""
         if not sight:
             self.place.floor.settle()
             return pose
         view, found = sight
-        there = self.views.settle(view, pose, found)
+        there = self.views.settle(view, pose, found, note)
         self.place.floor.settle(pose, there)
         if found:
             off = math.degrees(there[2] - pose[2]), math.dist(there[:2], pose[:2])
             self.odo.shift(pose, there)
             self.fixes.append((round(off[0]), round(off[1], 2)))
+            if self.sight and note and self.sight["id"] == note[0]:
+                trusted = abs(math.remainder(self.sight.pop("heading") - there[2], 2 * math.pi)) < math.radians(12)
+                self.sight = {**self.sight, "off": self.fixes[-1], "trusted": trusted, "wheels": [round(v, 3) for v in pose], "camera": [round(v, 3) for v in there]}
             self.rec.write("place", wheels=pose, camera=there, found=[[m[1], *(round(v, 3) for v in m[2:])] for m in found])
         return there
 
@@ -517,6 +539,7 @@ class Agent:
         self.place.clear()
         self.views.clear()                  # another rover, another camera, another starting point
         self.fixes.clear()
+        self.sight = None
         self.history.clear()
 
     # ---- what the model gets ----------------------------------------------
@@ -852,13 +875,16 @@ class Agent:
         began, seen, finds = time.monotonic(), None, None
         self.phase = "Thinking"
         self._show(pictures[0][1], taken)
-        if not self.mrr.docked():
-            sight = asyncio.create_task(asyncio.to_thread(self._recognise, jpeg))      # takes less time than the look
+        if self.mrr.docked():
+            self.sight = {"id": self.shown["id"], "known": len(self.views.kept), "matches": 0, "why": "it is on its dock"}
+        else:
+            sight = asyncio.create_task(self._sight(jpeg, self.shown, pictures[0][1]))      # takes less time than the look
             mission = self.cfg["mission_goal"]
             seen = json.loads(await self.llm.see(brain.EYES, brain.eyes(mission, self._robots_in_mission()), pictures, brain.eyes_schema(mission), 330, .1))
             if epoch != self.epoch:
                 return
-            pose = self._locate(await sight, pose)
+            sight, note = await sight
+            pose = self._locate(sight, pose, note)
             self._mark(seen)
             finds = asyncio.create_task(asyncio.to_thread(self._look_up, pictures[0][1], brain.boxes(seen["things"])))
             actions = self.actions()            # it may have hit something meanwhile
@@ -902,6 +928,10 @@ class Agent:
         self.llm.calls.clear()
         self.shown = {"id": self.shown["id"] + 1, "taken": taken or time.monotonic(), "marks": [], "dot": None, "ahead": ahead}
         self.pictures.append((self.shown["id"], jpeg))
+
+    def picture(self, number):
+        """One it was shown lately, or one it still knows a place by."""
+        return dict(self.pictures).get(number) or next((k[6][2] for k in list(self.views.kept) if k[6] and k[6][0] == number), None)
 
     def _mark(self, seen, d=None):
         """What the model marked in the picture it was shown last."""
@@ -1340,7 +1370,7 @@ class Agent:
         return {
             "phase": self.phase, "problem": self.problem, "rev": [self.decisions, self.events[-1]["ts"] if self.events else 0, m.chat_seq],
             "shown": {"id": shown["id"], "age": round(t - shown["taken"], 1), "marks": marks, "dot": shown["dot"], "ahead": shown["ahead"]}, "calls": calls,
-            "doing": doing, "move": self._progress(move), "aim": self._aim(move), "tags": self._tags(),
+            "doing": doing, "move": self._progress(move), "aim": self._aim(move), "tags": self._tags(), "sight": self.sight,
             "pose": [round(v, 3) for v in self.odo.pose], "target": move.target if move and move.kind == "go" else None,
             "media": m.media if m.connected else "off", "frame_age": round(t - m.frame_at, 1) if m.frame and m.connected else None,
         }

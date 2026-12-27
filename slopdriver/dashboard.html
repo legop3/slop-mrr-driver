@@ -19,7 +19,7 @@ h2{font-size:11px;font-weight:600;color:var(--dim);margin:0;padding:4px 9px;back
 .view{overflow:hidden;outline:2px solid var(--line);outline-offset:-2px;transition:outline-color .3s}.view.think{outline-color:var(--info)}.view.act{outline-color:var(--go)}
 /* The still it thinks about lies half see-through over the live video. */
 #img{opacity:0;transition:opacity .6s}.think #img{opacity:.5;transition:opacity .15s}.think.apart #img,.think.old #img{opacity:1}
-#marks,#dot{opacity:0;transition:opacity .6s}.think #marks,.think #dot{opacity:1;transition:none}.think #tags,.think.apart #aim{display:none}
+#marks,#dot,#same{opacity:0;transition:opacity .6s}.think #marks,.think #dot,.think #same{opacity:1;transition:none}.think #tags,.think.apart #aim{display:none}
 .view.think::after{content:"";position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:snap .35s ease-out}@keyframes snap{from{opacity:.5}}
 #tags span{position:absolute;transform:translate(-50%,3px);background:#000b;color:var(--warn);font-size:11px;line-height:1.35;padding:0 4px;border-radius:2px;white-space:nowrap}
 #badge{position:absolute;left:8px;top:8px;display:flex;gap:6px;font-size:12px;font-weight:600}#badge span{background:#000b;border-radius:3px;padding:2px 8px}#badge span:empty{display:none}#blive{color:var(--go)}#blive.bad{color:var(--warn)}#bpic{color:var(--info)}
@@ -34,7 +34,11 @@ h2{font-size:11px;font-weight:600;color:var(--dim);margin:0;padding:4px 9px;back
 .box{position:absolute;border:2px solid var(--warn);border-radius:2px;pointer-events:none}.box.goal{border-color:var(--info)}.box span{position:absolute;left:0;top:0;background:#000c;color:#fff;font-size:11px;line-height:1.35;padding:0 4px;white-space:nowrap}
 time{font-family:var(--mono);font-size:12px}
 #thoughts{list-style:none;margin:0;padding:0}#thoughts li{padding:6px 0;border-top:1px solid var(--line)}#thoughts li:first-child{border:0;padding-top:0}#thoughts b{color:var(--go);font-weight:600}#thoughts li.evt b{color:var(--info)}
-.bad{color:var(--warn)}.dim{color:var(--dim)}time{float:right;color:var(--dim);margin-left:8px}
+.bad{color:var(--warn)}.dim{color:var(--dim)}
+/* Points the camera knows a place by; the same colour is the same spot in both pictures. */
+.same{fill:none;stroke-linecap:round;overflow:hidden}.same path{vector-effect:non-scaling-stroke;stroke-width:6}.same .was{stroke-width:1.5;opacity:.6}.nodots #same{display:none}
+#sight{flex:none;border-top:1px solid var(--line)}#sight h2 button{margin-left:auto;padding:0 8px;font-weight:400}#sbody{display:flex;gap:12px;padding:8px 9px;align-items:flex-start}#old{position:relative;flex:0 0 46%;aspect-ratio:var(--ar,1.3333);background:#000;border-radius:3px;overflow:hidden;display:grid;place-items:center;color:var(--dim);text-align:center}#old img,#old svg{position:absolute;inset:0;width:100%;height:100%}#stext{min-width:0}#stext p{margin:0 0 7px}#stext b{font-size:15px}
+time{float:right;color:var(--dim);margin-left:8px}
 a{color:var(--info)}#chat p{margin:0 0 3px}#chat b{color:var(--info)}#chat .me b{color:var(--go)}
 form.row{display:flex;gap:6px;padding:6px 9px;border-top:1px solid var(--line)}.row input{flex:1;min-width:0}
 #pbox,#tbox{width:min(1500px,96vw);height:92vh}#index{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px 12px}#index figure{margin:0}#index img{width:100%;height:140px;object-fit:contain;border-radius:4px;display:block;background:#000}#index figcaption{padding:4px 2px;overflow-wrap:anywhere}#album{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:12px}#album figure{margin:0}#album img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block;background:#000}#album figcaption{padding:5px 2px}
@@ -48,13 +52,14 @@ label{display:grid;gap:3px;margin:8px 0;color:var(--dim)}label input,label selec
 <main>
 <div class="col">
  <section id="model" style="flex:4"><h2 id="mnote"></h2><div id="steps"></div>
-  <div id="pair"><div class="cam"><div class="view" id="view"><canvas id="lcam" aria-label="Live camera"></canvas><img id="img" alt="The picture the model is thinking about"><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg><div id="tags"></div><div id="marks"></div><div id="dot"></div><div id="badge"><span id="blive"></span><span id="bpic"></span></div><div id="hud" hidden><span id="htext"></span><div id="bar"><i></i></div></div></div></div>
-  <div class="side"><div class="body say"><div id="says"></div><div id="doing" hidden><p><small id="dwhat"></small><span id="dtext"></span></p></div></div><pre class="body" id="raw" tabindex="0" aria-label="Raw output of the model"></pre></div></div></section>
+  <div id="pair"><div class="cam"><div class="view" id="view"><canvas id="lcam" aria-label="Live camera"></canvas><img id="img" alt="The picture the model is thinking about"><svg id="aim" viewBox="0 0 1 1" preserveAspectRatio="none"></svg><svg id="same" class="same" viewBox="0 0 1 1" preserveAspectRatio="none"></svg><div id="tags"></div><div id="marks"></div><div id="dot"></div><div id="badge"><span id="blive"></span><span id="bpic"></span></div><div id="hud" hidden><span id="htext"></span><div id="bar"><i></i></div></div></div></div>
+  <div class="side"><div class="body say"><div id="says"></div><div id="doing" hidden><p><small id="dwhat"></small><span id="dtext"></span></p></div></div><pre class="body" id="raw" tabindex="0" aria-label="Raw output of the model"></pre>
+   <div id="sight"><h2>Where it is, by camera<button id="dots" aria-pressed="true">Dots on video</button></h2><div id="sbody"><div id="old"><span></span><img id="oimg" alt="The earlier picture of this place" hidden><svg id="osame" class="same" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div><div id="stext"></div></div></div></div></div></section>
  <section style="flex:1"><h2>Before this</h2><div class="body"><ul id="thoughts"></ul></div></section>
 </div>
 <div class="col">
  <section style="flex:none"><h2>Goal</h2><div class="body" id="mission"></div><form class="row" id="mform"><input id="mtext" maxlength="400" placeholder="Give it a mission (empty = its own goals)" aria-label="Mission"><button>Set</button><button type="button" id="newgoal" title="Drop its own goal and let it pick another">New goal</button></form></section>
- <section style="flex:1.5"><h2>Map, one square is a metre<span id="mapnote" style="font-weight:400"></span></h2><div id="mapbox"><canvas id="map" role="img" aria-label="Where it has driven and what it remembers"></canvas></div><div id="key"><i style="background:var(--go)"></i>driven<i style="background:var(--warn)"></i>remembered<i style="background:var(--stop)"></i>bumped<i style="background:#b98cf0"></i>sensed close<i style="background:var(--info)"></i>in view</div></section>
+ <section style="flex:1.5"><h2>Map, one square is a metre<span id="mapnote" style="font-weight:400"></span></h2><div id="mapbox"><canvas id="map" role="img" aria-label="Where it has driven and what it remembers"></canvas></div><div id="key"><i style="background:var(--go)"></i>driven<i style="background:var(--warn)"></i>remembered<i style="background:var(--stop)"></i>bumped<i style="background:#b98cf0"></i>sensed close<i style="background:var(--info)"></i>in view<i style="background:#ff8ad8"></i>corrected by camera</div></section>
  <section style="flex:1"><h2>Chat</h2><div class="body" id="chat"></div><form class="row" id="cform"><input id="ctext" maxlength="300" placeholder="Send as the bot" aria-label="Chat message"><button>Send</button></form></section>
 </div>
 </main>
@@ -110,6 +115,7 @@ function renderNow(){const n=N,d=n.doing,m=n.move,last=n.calls[n.calls.length-1]
  $('model').className=busy||acting?'busy':'';
  put($('mnote'),off?n.phase:busy?(about?'Standing still and thinking. The picture it thinks about lies see-through over the live video.':'Thinking, not about a picture'):acting?'Acting on what it decided. The video is live, the labels are the things it saw.':'Live, taking the next picture');
  if(n.shown.id&&n.shown.id!==wanted){wanted=n.shown.id;$('img').src='/api/seen.jpg?id='+wanted}
+ drawSight(n);
  drawMarks(loaded===n.shown.id?n.shown:{marks:[],dot:null});
  const box=$('says').parentNode,low=box.scrollHeight-box.scrollTop-box.clientHeight<30;
  list($('says'),[...c.flatMap(lines).map(q=>q[2]&&mine?[q[0],d.did.replace('_',' '),q[2]]:q),busy&&'caret'],q=>{if(!q||q==='caret')return el('span',null,q||'');const p=el('p');p.append(el('small',q[0]),el('span',q[1],q[2]));return p});
@@ -147,7 +153,27 @@ function drawMap(){const c=$('map'),W=c.clientWidth,H=c.clientHeight,q=devicePix
   if(fits){taken.push([u-14,v-14,u+14,v+14]);const s=Math.min(im.naturalWidth,im.naturalHeight);g.save();g.globalAlpha=age<60?1:age<600?.8:.55;g.beginPath();g.arc(u,v,13,0,7);g.clip();g.drawImage(im,(im.naturalWidth-s)/2,(im.naturalHeight-s)/2,s,s,u-13,v-13,26,26);g.restore();g.strokeStyle='#f0b45a'+f;g.lineWidth=1.5;g.beginPath();g.arc(u,v,13,0,7);g.stroke();name(t,u,v,'#e3e8eb'+f,16)}
   else{g.fillStyle='#f0b45a'+f;g.beginPath();g.arc(u,v,3.5,0,7);g.fill();name(t,u,v,'#e3e8eb'+f)}}
  if(N.target){const t=P(...N.target);g.strokeStyle='#5fd08a';g.setLineDash([5,4]);g.beginPath();g.moveTo(a,z);g.lineTo(...t);g.stroke();g.setLineDash([]);g.beginPath();g.arc(...t,6,0,7);g.stroke()}
- const w=Math.max(8,.17*k);g.fillStyle='#e3e8eb';g.beginPath();g.arc(a,z,w,0,7);g.fill();g.strokeStyle='#0d1012';g.lineWidth=3;g.beginPath();g.moveTo(a,z);g.lineTo(a+Math.cos(up)*w,z+Math.sin(up)*w);g.stroke()}
+ const w=Math.max(8,.17*k),v=N.sight;
+ // Where the wheels had it, where the camera put it, and from where it saw this before.
+ if(v&&v.at&&v.wheels&&v.trusted){const o=P(v.wheels[0],v.wheels[1]),t=P(v.camera[0],v.camera[1]),s=P(v.at[0],v.at[1]),u=-Math.PI/2-v.wheels[2],r=-Math.PI/2-v.at[2];g.strokeStyle='#ff8ad8';g.fillStyle='#ff8ad844';
+  g.lineWidth=1.5;g.beginPath();g.moveTo(...s);g.arc(...s,20,r-.5,r+.5);g.closePath();g.fill();g.stroke();
+  g.setLineDash([3,3]);g.beginPath();g.arc(...o,w,0,7);g.moveTo(...o);g.lineTo(o[0]+Math.cos(u)*w,o[1]+Math.sin(u)*w);g.stroke();g.setLineDash([]);g.lineWidth=2;g.beginPath();g.moveTo(...o);g.lineTo(...t);g.stroke()}
+ g.fillStyle='#e3e8eb';g.beginPath();g.arc(a,z,w,0,7);g.fill();g.strokeStyle='#0d1012';g.lineWidth=3;g.beginPath();g.moveTo(a,z);g.lineTo(a+Math.cos(up)*w,z+Math.sin(up)*w);g.stroke()}
+// Which earlier picture shows this place, by which points, and how far off that shows the wheels to be.
+const since=t=>t<90?t+' s':t<5400?Math.round(t/60)+' min':Math.round(t/360)/10+' h';
+function drawSight(n){const v=n.sight,here=v&&v.id===n.shown.id&&loaded===v.id,pts=v&&v.points||[],hue=p=>`hsl(${Math.round(p[0]*320)} 95% 68%)`;
+ const k=JSON.stringify([v&&v.id,here,pts.length]);if($('same').dataset.k!==k){$('same').dataset.k=k;
+  $('same').innerHTML=here?pts.map(p=>{const x=p[0]-p[2],y=p[1]-p[3],f=Math.min(1,.05/Math.max(.001,Math.hypot(x,y)));return`<path class="was" stroke="${hue(p)}" d="M${p[2]} ${p[3]}l${x*f} ${y*f}"/><path stroke="${hue(p)}" d="M${p[2]} ${p[3]}h.0001"/>`}).join(''):'';
+  $('osame').innerHTML=pts.map(p=>`<path stroke="${hue(p)}" d="M${p[0]} ${p[1]}h.0001"/>`).join('')}
+ const i=$('oimg'),src=v&&v.old?'/api/seen.jpg?id='+v.old:'';i.hidden=!src;if(src&&i.getAttribute('src')!==src)i.src=src;
+ $('old').style.setProperty('--ar',$('view').style.getPropertyValue('--ar')||1.3333);
+ put($('old').firstChild,src?'':'No earlier picture');
+ const rows=[];if(!v)rows.push(['b','Nothing yet']);else if(v.why)rows.push(['b','On wheels alone'],['p',v.why[0].toUpperCase()+v.why.slice(1)+'.']);
+ else if(!v.matches)rows.push(['b','New view, on wheels alone'],['p','It looks like none of the '+v.known+' places it knows by sight.']);
+ else{rows.push(['b','It knows this place'],['p',(v.age!=null?'Seen '+since(v.age)+' ago. ':'')+v.votes+' points match'+(v.matches>1?', and '+(v.matches-1)+' more picture'+(v.matches>2?'s':'')+' show it too':'')+'.']);
+  if(v.off){const[d,m]=v.off,a=Math.abs(d),far=Math.round(m*100);rows.push(['p',!v.trusted?'This match did not fit the rest, so it was not used.':a<3&&far<10?'The wheels had it right.':'The wheels were off by '+a+'° and '+far+' cm. Corrected.'])}}
+ list($('stext'),rows,([t,x])=>{const p=el('p');p.append(t==='b'?el('b',x):x);return p})}
+{const b=$('dots'),set=on=>{b.setAttribute('aria-pressed',on);b.className=on?'on':'';$('view').parentNode.classList.toggle('nodots',!on)};let on=true;try{on=localStorage.dots!=='0'}catch{}set(on);b.onclick=()=>{on=!on;try{localStorage.dots=on?1:0}catch{}set(on)}}
 let queued=false;const mapSoon=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;drawMap()})}};
 function drawMarks({marks,dot}){$('dot').style.display=dot?'block':'none';if(dot){$('dot').style.left=dot[0]/10+'%';$('dot').style.top=dot[1]/10+'%'}
  list($('marks'),marks,([n,b,c])=>{const e=el('div',null,'box '+c);e.style.cssText=`left:${Math.min(b[0],b[2])/10}%;top:${Math.min(b[1],b[3])/10}%;width:${Math.abs(b[2]-b[0])/10}%;height:${Math.abs(b[3]-b[1])/10}%`;e.append(el('span',n));return e})}

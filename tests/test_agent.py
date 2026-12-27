@@ -791,3 +791,32 @@ def test_places_are_known_by_sight_only_with_a_measured_camera(agent, monkeypatc
     assert agent.views.kept
     agent._new_place()                                          # another rover has another camera
     assert not agent.views.kept
+
+
+def test_the_page_shows_what_the_camera_made_of_its_position(agent, monkeypatch):
+    from slopdriver import agent as module
+    from test_revisit import LENSES, view
+    out = io.BytesIO()
+    Image.new("RGB", (64, 48)).save(out, "JPEG")
+    picture, seen = out.getvalue(), iter([view(LENSES[0], 0, 0, 0), view(LENSES[0], 0, 0, .2), None])
+    monkeypatch.setattr(module, "features", lambda *_: next(seen))
+    agent.lens, agent.lens_locked, agent.body = LENSES[0], True, [None, None]
+
+    async def look(jpeg, pose):
+        agent._show(picture)
+        sight, note = await agent._sight(jpeg, agent.shown, picture)
+        agent._locate(sight, pose, note)
+        return json.loads(json.dumps(agent.now()))["sight"]
+
+    def see(*args):
+        return asyncio.run(look(*args))
+    first = see(b"1", (0, 0, 0))
+    assert first["matches"] == 0 and "why" not in first
+    second = see(b"2", (0, 0, 1.2))                      # the wheels slipped
+    assert second["old"] == first["id"] and second["points"] and second["trusted"] and abs(second["off"][0] + 57) < 5
+    assert (see(b"3", (0, 0, 0)))["why"] == "too little to see in this picture"
+    for _ in range(6):
+        agent._show(picture)
+    assert agent.picture(first["id"]) and agent.picture(999) is None         # kept as long as it knows the place
+    agent._new_place()
+    assert agent.sight is None

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from slopdriver.geometry import Lens
-from slopdriver.revisit import Views, compare
+from slopdriver.revisit import Views, common, compare
 from slopdriver.world import Odometry
 
 RNG = np.random.default_rng(1)
@@ -30,6 +30,16 @@ def test_two_pictures_tell_the_turn_and_the_way_with_any_camera(lens):
     assert votes > 40 and abs(math.degrees(yaw) - 25) < 4 and abs(way) < math.radians(25) and apart > .04
     _, yaw, way, apart = compare(view(lens, 0, 0, 0), view(lens, 0, 0, math.radians(-30)), lens)
     assert abs(math.degrees(yaw) + 30) < 3
+
+
+def test_the_points_two_pictures_share_are_the_same_spots():
+    lens = LENSES[0]
+    old, new = view(lens, 0, 0, 0), view(lens, .1, 0, math.radians(20))
+    points = common(old, new, lens)
+    word = lambda v, x, y: v[1][np.abs(v[0] - (x, y)).sum(1).argmin()]
+    assert 30 < len(points) <= 80
+    assert sum((word(old, a, b) == word(new, c, d)).all() for a, b, c, d in points) > .9 * len(points)
+    assert common(old, view(lens, 0, 0, math.pi), lens) == []
 
 
 def test_another_place_is_not_taken_for_this_one():

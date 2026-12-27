@@ -48,13 +48,8 @@ def _rays(view, lens):
     return r / np.linalg.norm(r, axis=1, keepdims=True)
 
 
-def compare(old, new, lens):
-    """From one picture to another: (how many points agree, yaw, way, apart) or None.
-
-    yaw: how far the rover is turned since, way: the direction it is in, both
-    radians, left positive, seen from the old picture. apart: how far things
-    shifted besides the turn, radians; with little of that, way means nothing.
-    """
+def _agree(old, new, lens):
+    """What two pictures have in common: (pairs, their rays in each, how far each shifted, those level, those that agree with the most others)."""
     pairs = [p for p in cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(old[1], new[1], k=2) if len(p) == 2]
     pairs = [m for m, n in pairs if m.distance < .75 * n.distance]
     if len(pairs) < 15:
@@ -67,9 +62,31 @@ def compare(old, new, lens):
     near = np.abs(shift[:, None] - shift[None]) < math.radians(2.5)
     votes = (near & level).sum(1) * level
     best = int(votes.argmax())
-    if votes[best] < 12:
+    return (pairs, a, b, shift, level, near[best] & level) if votes[best] >= 12 else None
+
+
+def common(old, new, lens, most=80):
+    """The points two pictures of one place agree on, for showing: [(x, y in the old one, x, y in the new one)], all 0..1."""
+    found = _agree(old, new, lens)
+    if not found:
+        return []
+    pairs = [m for m, ok in zip(found[0], found[5]) if ok]
+    pairs = sorted(pairs, key=lambda m: m.distance)[:most]
+    return [tuple(round(float(v), 3) for v in (*old[0][m.queryIdx], *new[0][m.trainIdx])) for m in pairs]
+
+
+def compare(old, new, lens):
+    """From one picture to another: (how many points agree, yaw, way, apart) or None.
+
+    yaw: how far the rover is turned since, way: the direction it is in, both
+    radians, left positive, seen from the old picture. apart: how far things
+    shifted besides the turn, radians; with little of that, way means nothing.
+    """
+    same = _agree(old, new, lens)
+    if not same:
         return None
-    yaw = float(np.median(shift[near[best] & level]))
+    _, a, b, shift, level, those = same
+    yaw = float(np.median(shift[those]))
     s, c = math.sin(yaw), math.cos(yaw)
     r = np.stack([b[:, 0] * c - b[:, 2] * s, b[:, 1], b[:, 2] * c + b[:, 0] * s], 1)        # as if it had not turned
     gap = np.linalg.norm(a - r, axis=1)
@@ -83,7 +100,7 @@ def compare(old, new, lens):
     toward /= np.maximum(np.linalg.norm(toward, axis=-1, keepdims=True), .1)
     agree = (toward * flow).sum(-1) - 1.5 * np.linalg.norm(flow - toward * (toward * flow).sum(-1, keepdims=True), axis=-1)
     way = float(ways[int(np.clip(agree, -.1, .1).sum(1).argmax())])
-    return int(votes[best]), yaw, way, float(np.percentile(gap, 75))
+    return int(those.sum()), yaw, way, float(np.percentile(gap, 75))
 
 
 class Views:
@@ -95,15 +112,15 @@ class Views:
 
     def clear(self):
         self.jpeg = None
-        self.kept, self.last = [], None                      # (view, camera x, y, heading, sd of heading, sd of place)
+        self.kept, self.last = [], None                      # (view, camera x, y, heading, sd of heading, sd of place, note)
 
     def find(self, view, lens):
         """The kept pictures that show the same place: [(kept, votes, yaw, way, apart)]. Takes a while."""
         found = [(k, m) for k in list(self.kept) if (m := compare(k[0], view, lens))]
         return [(k, *m) for k, m in found if m[0] >= VOTES]
 
-    def settle(self, view, pose, found):
-        """Where the rover really is, given where the wheels say it is and what find() found. Keeps the picture."""
+    def settle(self, view, pose, found, note=None):
+        """Where the rover really is, given where the wheels say it is and what find() found. Keeps the picture, with the note."""
         x, y, h = pose
         cx, cy = x + self.ahead * math.cos(h), y + self.ahead * math.sin(h)
         sh, sp, turn = 0., 0., 0.
@@ -143,7 +160,7 @@ class Views:
         x, y = float(cx - self.ahead * math.cos(h)), float(cy - self.ahead * math.sin(h))
         self.last = (x, y, h), sh, sp
         if not any(apart < .03 and abs(yaw) < math.radians(6) for _, _, yaw, _, apart in found):       # else it has this view
-            self.kept.append((view, float(cx), float(cy), h, sh, sp))
+            self.kept.append((view, float(cx), float(cy), h, sh, sp, note))
             if len(self.kept) > KEEP:
                 self.kept.remove(max(self.kept[:-10], key=lambda k: k[4] + k[5]))
         return x, y, h
