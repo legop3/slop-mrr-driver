@@ -127,8 +127,8 @@ def boxes(things):
 
 def eyes(mission, robots=""):
     look = ("things: the 3 things standing on the floor that are nearest to you or in your path, nearest first, each with its bbox_2d, "
-            "the box [x1, y1, x2, y2] tightly around all of it down to where it meets the floor. Count walls, furniture, pipes, "
-            "flat low things and small things, but not the floor itself, rugs or your own arms. "
+            "the box [x1, y1, x2, y2] tightly around all of it down to where it meets the floor. Say what each one is and its colour, like a person would. "
+            "Walls and small or flat objects count too; the floor itself, rugs and your own arms do not. "
             "open_floor: for the left, middle and right of the picture, is there bare floor reaching at least a metre away from you, "
             "with nothing standing on it?")
     if not mission:
@@ -284,7 +284,7 @@ def parse(text, actions, headings=(), seen=None):
         if d.get("view") not in headings:
             raise ValueError("Unknown view")
         out["see"] = "; ".join(f"{k}: {d.get(k, '')}" for k in headings)
-        out["view"], out["views"] = d["view"], {k: re.sub(r"^(far )?(ahead|behind|left|right)([- ](left|right))?: *", "", str(d.get(k, "")).strip(" ."), flags=re.I) for k in headings}
+        out["view"], out["views"] = d["view"], {k: re.sub(r"^(far )?(ahead|behind|left|right)([- ](left|right))?(:| shows| has| is) *", "", str(d.get(k, "")).strip(" ."), flags=re.I) for k in headings}
     return out
 
 

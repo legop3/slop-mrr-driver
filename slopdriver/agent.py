@@ -423,7 +423,7 @@ class Agent:
             acts = [a for a in acts if a not in ("go", "approach")]       # only a turn or backing up changes that
         # Turning again straight after a turn is where it starts to spin in
         # circles. Driving, or a proper look around, gets it further.
-        if not (last and last[-1] in ("turn_left", "turn_right", "face")):
+        if not (last and last[-1] in ("turn_left", "turn_right", "turn_to:", "face")):
             acts += ["turn_left", "turn_right"]
         acts.append("back_up")
         # A full spin takes about ten seconds and shows the same things from the same spot.
