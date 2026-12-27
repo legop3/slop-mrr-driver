@@ -862,6 +862,8 @@ def test_a_person_can_choose_the_rover(agent, monkeypatch):
 
     async def call(event, payload, timeout=5):
         sent.append((event, payload))
+        if m.closed():
+            raise RuntimeError("Admins only")
         return {"success": True}
 
     async def emit(*_, **__):
@@ -885,6 +887,8 @@ def test_a_person_can_choose_the_rover(agent, monkeypatch):
     assert choose("WALL-E") is None and sent == [("session:requestControl", {"roverId": "WALL-E"})]
     assert [r["people"] for r in agent.status()["rovers"]] == [[], [], ["caydu"], []]
     m.session["mode"] = "admin"
-    assert "admins only" in choose("WALL-E") and len(sent) == 1
+    assert "for admins only" in choose("WALL-E") and len(sent) == 2      # the server has the last word
+    m.session["serverMode"] = "restricted"
+    assert "restricted mode" in choose("WALL-E") and "own identity key" in m.closed()
     m.session["role"] = "admin"
     assert m.closed() == ""

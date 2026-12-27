@@ -91,7 +91,11 @@ class MRR:
         """Why the server gives this user no rover at all now, or ""."""
         s = self.session or {}
         ok = {"admin": ("admin", "lockdown"), "lockdown": ("lockdown",)}.get(s.get("mode"))
-        return "MRR is open to admins only now" if ok and s.get("role") not in ok else ""
+        if not ok or s.get("role") in ok:
+            return ""
+        if s.get("serverMode") == "restricted":         # whoever is let in is told it is open, the others that it is for admins
+            return "MRR is in restricted mode and " + ("the identity key in Settings" if self.settings["cookie_user_id"] else "the driver's own identity key") + " is not allowed in it"
+        return "MRR is in " + s["mode"] + " mode, which is for admins only"
 
     def left_out(self):
         s = self.session or {}
