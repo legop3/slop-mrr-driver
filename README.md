@@ -49,7 +49,7 @@ On a mission every step is two questions to the same model. First, with only the
 
 There is no separate object detector. The boxes and points are text the language model writes after looking at the picture.
 
-When the picture is very dark it switches on the MRR room lights, and its own headlight if that is not enough. If someone switches them off again it leaves them off for half an hour. This is code, not the model, which hardly ever thought of it. Turn it off in Settings.
+When the picture is very dark it switches on the MRR room lights, and its own headlight if two pictures in a row are still really dark. With the headlight on every picture is bright, so after 30 seconds, and then less and less often up to every 5 minutes, it switches it off for a moment to see if it still needs it. It also goes off on the dock and when the driver leaves. If someone switches the room lights off again it leaves them off for half an hour. This is code, not the model, which hardly ever thought of it. Turn it off in Settings.
 
 ### Its own goals
 

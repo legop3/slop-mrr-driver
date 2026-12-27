@@ -30,6 +30,7 @@ PUSH = .5                    # metres to shove something
 CLEAR = .25                  # metres from the middle of the rover to a thing it stops for
 CALLS = {brain.EYES: "look", brain.SYSTEM: "decide", brain.LOOK_UP: "look up", brain.GOAL_SYSTEM: "think up goals", brain.CHOOSE_SYSTEM: "choose a goal",
          brain.NAMING: "choose a name", brain.CHAT_SYSTEM: "chat", brain.REQUEST: "read a chat message"}
+DARK = 30                    # brightness (0..255) of a picture below which it needs its own headlight
 CAMERA_AHEAD = .14          # metres from the middle of the rover to its camera
 COMMON = set("find near next stop drive beside with that this then from your look goto where there back into over what please until them they have right left".split())
 
@@ -71,8 +72,9 @@ class Agent:
         self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
         self.still = None                     # the picture the current move is compared with
-        self.left_dock_at, self.lit_at, self.lamp_at = None, -9999, -9999
-        self._dark, self.saw_robot = (-1, False), False
+        self.left_dock_at, self.lit_at = None, -9999
+        self.lamp_at, self.lamp_rest, self.dim = 0, 30, 0      # when to look if it still needs its headlight, how long that lasts, dark pictures in a row
+        self._bright, self.saw_robot = (-1, 255), False
         self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
         self.tally = Counter(forward=0, bumps=0, refused=0)
         self.seconds = deque(maxlen=50)
@@ -121,7 +123,7 @@ class Agent:
     async def stop(self):
         with contextlib.suppress(Exception):
             await self.void("driver shut down")
-            await self.mrr.disconnect()
+            await self._leave()
         for t in self.tasks + ([self.camera_task] if self.camera_task else []):
             t.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
@@ -408,7 +410,7 @@ class Agent:
                 await self._tilt()
 
     async def _make_light(self):
-        """In the dark, switch on the room lights, and its own headlight if that is not enough. The model never got round to it."""
+        """In the dark, switch on the room lights. The model never got round to it."""
         m = self.mrr
         if not self.dark:
             return
@@ -423,15 +425,54 @@ class Agent:
                 self.event("lights", text="It was dark, switched on the room lights")
             await asyncio.sleep(2)                      # until the lamps and the camera have adjusted
             await self._settle(time.monotonic())
-        if self.dark and (m.info.get("headlight") or {}).get("enabled") and not m.state.get("headlightOn") and time.monotonic() - self.lamp_at > 120:
-            try:
-                await m.command("headlight", {"headlight": {"action": "on"}})
-                self.event("lights", text="It is dark, headlight on")
-            except Exception as e:                      # drive on without it
-                self.lamp_at = time.monotonic()
-                self.event("error", text="Headlight: " + str(e)[:100])
-            await asyncio.sleep(.5)
+
+    async def _headlight(self):
+        """On when it is really dark, off as soon as it is not: it glares, for people and in the picture."""
+        m, now = self.mrr, time.monotonic()
+        if not (m.info.get("headlight") or {}).get("enabled"):
+            return
+        if m.state.get("headlightOn"):
+            if now < self.lamp_at and not m.docked():
+                return
+            # With it on every picture is bright, so the only way to find out is to switch it off for a moment.
+            self.phase = "Checking if it still needs its headlight"
+            if not await self._lamp(False):
+                return
+            if not m.docked():
+                await asyncio.sleep(2)                  # until the camera has adjusted
+                await self._settle(time.monotonic())
+                if self.brightness < DARK:
+                    self.lamp_rest = min(300, self.lamp_rest * 2)
+                    await self._lamp(True)
+                    return
+            self.dim, self.lamp_rest = 0, 30
+            self.event("lights", text="Headlight off, " + ("back on the dock" if m.docked() else "there is light enough"))
+            return
+        # One dark picture may be just the underside of a couch.
+        self.dim = self.dim + 1 if self.brightness < DARK and not m.docked() else 0
+        if self.dim >= 2 and now > self.lamp_at and await self._lamp(True):
+            self.event("lights", text="It is dark, headlight on")
+
+    async def _lamp(self, on):
+        """Switch its headlight. It is looked at again after lamp_rest seconds."""
+        try:
+            await self.mrr.command("headlight", {"headlight": {"action": "on" if on else "off"}})
+        except Exception as e:                          # drive on as it is
+            self.lamp_at = time.monotonic() + 120
+            self.event("error", text="Headlight: " + str(e)[:100])
+            return False
+        self.lamp_at = time.monotonic() + (self.lamp_rest if on else 0)
+        await asyncio.sleep(.5)
+        if on:
             await self._settle(time.monotonic())
+        return True
+
+    async def _leave(self):
+        """Let go of the rover, with its headlight off."""
+        if self.mrr.connected and self.mrr.permitted() and self.mrr.state.get("headlightOn"):
+            with contextlib.suppress(Exception):
+                await self.mrr.command("headlight", {"headlight": {"action": "off"}})
+        await self.mrr.disconnect()
 
     async def _cancel_docking(self):
         """Homing runs on the rover itself and carries on by itself until told to stop.
@@ -454,7 +495,7 @@ class Agent:
                 if not self.cfg["auto_connect"] or not self.cfg["mrr_url"] or self.cfg["run_mode"] == "paused":
                     if self.mrr.connected:
                         await self.void("disconnected")
-                        await self.mrr.disconnect()
+                        await self._leave()
                     continue
                 if not self.mrr.connected:
                     if now < retry_at:
@@ -540,6 +581,7 @@ class Agent:
         self.views.clear()                  # another rover, another camera, another starting point
         self.fixes.clear()
         self.sight = None
+        self.lamp_at, self.lamp_rest, self.dim = 0, 30, 0
         self.history.clear()
 
     # ---- what the model gets ----------------------------------------------
@@ -612,11 +654,16 @@ class Agent:
 
     @property
     def dark(self):
-        if self.mrr.frame_seq != self._dark[0] and self.mrr.frame:
+        return self.brightness < 45
+
+    @property
+    def brightness(self):
+        """0..255. A room without light is at 5 to 35, a lit one hardly ever below 60."""
+        if self.mrr.frame_seq != self._bright[0] and self.mrr.frame:
             with Image.open(io.BytesIO(self.mrr.frame)) as im:
                 im.draft("L", (120, 90))
-                self._dark = self.mrr.frame_seq, ImageStat.Stat(im.convert("L")).mean[0] < 45
-        return self._dark[1]
+                self._bright = self.mrr.frame_seq, ImageStat.Stat(im.convert("L")).mean[0]
+        return self._bright[1]
 
     def _roster(self):
         """Every robot on the server: name, colour, what it is up to."""
@@ -757,6 +804,8 @@ class Agent:
                 if self.cfg["run_mode"] == "drive" and not self.mrr.docked():
                     await self._level_camera()
                     await self._make_light()
+                if self.cfg["run_mode"] == "drive":
+                    await self._headlight()
                 await self._take_requests()
                 await self._maybe_choose_name()
                 await self._review_goal()
@@ -1210,6 +1259,7 @@ class Agent:
                 result = f"it was {'on' if d['on'] else 'off'} already"
             elif a == "headlight":
                 await m.command("headlight", {"headlight": {"action": "on" if d["on"] else "off"}})
+                self.lamp_at = time.monotonic() + 600           # someone asked for it, so it stays that way for a while
             elif a == "honk":
                 await m.command("horn", {"horn": {"action": "start", "waveform": "sine", "freqs": [440, 554, 659]}})
                 try:

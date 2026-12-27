@@ -301,17 +301,52 @@ def test_it_makes_light_in_the_dark(agent, monkeypatch):
     lamp = {"available": True, "state": "off", "type": "switch"}
     home = {"connected": True, "entities": [{**lamp, "id": "rgb", "name": "RGB", "type": "light", "supportsColor": True}, {**lamp, "id": "desk", "name": "Desk"},
                                             {**lamp, "id": "lit", "name": "Lit", "state": "on"}]}
-    agent.mrr.rover, agent.mrr.session = "R", {"permissions": {"activities.control": True}, "homeAssistant": home, "roster": [{"id": "R", "headlight": {"enabled": True}}]}
+    agent.mrr.rover, agent.mrr.session = "R", {"permissions": {"activities.control": True}, "homeAssistant": home, "roster": [{"id": "R"}]}
     agent.mrr.frame, agent.mrr.frame_seq = picture(), 1
     asyncio.run(agent._make_light())
-    assert sorted(sent[:2]) == ["desk", "rgb"] and sent[2:] == ["headlight"]  # still dark after that
+    assert sorted(sent) == ["desk", "rgb"]
     asyncio.run(agent._make_light())
-    assert sent[3:] == ["headlight"]                                         # the room lights are not switched on twice
+    assert len(sent) == 2                                                    # the room lights are not switched on twice
     out = io.BytesIO()
     Image.new("RGB", (64, 48), "white").save(out, "JPEG")
     agent.lit_at, agent.mrr.frame, agent.mrr.frame_seq = -9999, out.getvalue(), 99
     asyncio.run(agent._make_light())
-    assert len(sent) == 4
+    assert len(sent) == 2
+
+
+def test_the_headlight_goes_off_when_it_is_not_needed(agent, monkeypatch):
+    sent, state, clock, room = [], {}, [1000.], [15]
+
+    async def command(kind, data=None):
+        state["headlightOn"] = data["headlight"]["action"] == "on"
+        sent.append(data["headlight"]["action"])
+
+    async def nothing(*_):
+        pass
+    monkeypatch.setattr(agent.mrr, "command", command)
+    monkeypatch.setattr(agent, "_settle", nothing)
+    monkeypatch.setattr("slopdriver.agent.asyncio.sleep", nothing)
+    monkeypatch.setattr("slopdriver.agent.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(type(agent), "brightness", property(lambda _: 130 if state.get("headlightOn") else room[0]))
+    monkeypatch.setattr(type(agent.mrr), "state", property(lambda _: state))
+    agent.mrr.rover, agent.mrr.session = "R", {"roster": [{"id": "R", "headlight": {"enabled": True}}]}
+
+    def after(seconds):
+        clock[0] += seconds
+        sent.clear()
+        asyncio.run(agent._headlight())
+        return list(sent)
+    assert after(5) == [] and after(5) == ["on"]                # not for a single dark picture
+    assert after(10) == [] and after(25) == ["off", "on"]       # a moment without it shows that it is still dark
+    assert after(35) == [] and after(30) == ["off", "on"]       # it looks less often after that
+    room[0] = 40                                                # close to something in a lit room
+    assert after(200) == ["off"] and after(5) == after(5) == []
+    state["headlightOn"] = True                                 # someone else left it on
+    assert after(1) == ["off"]
+    room[0] = 15
+    after(5), after(5)
+    state["docked"] = True
+    assert after(1) == ["off"] and after(60) == after(60) == []
 
 
 @pytest.mark.parametrize("kind", ["go", "turn"])
