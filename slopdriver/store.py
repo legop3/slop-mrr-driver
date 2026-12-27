@@ -10,7 +10,7 @@ FREE_ROAM = "Explore on your own: see the whole place, look at interesting thing
 DEFAULTS = {
     "mrr_url": "", "nickname": "SlopDriver", "cookie_user_id": "", "admin_token": "", "ui_password": "",
     "auto_connect": True, "run_mode": "drive", "mission_goal": "",
-    "model": "qwen3.5-4b", "speed": 250, "speak_aloud": False, "chat_missions": True, "photos": True, "own_name": True, "own_goals": True, "sounds": True, "video_mode": "auto",
+    "model": "qwen3.5-4b", "speed": 250, "speak_aloud": False, "chat_missions": True, "photos": True, "own_name": True, "own_goals": True, "sounds": True, "room_lights": True, "video_mode": "auto",
     "wheel_base_mm": 235,
 }
 OLD_GOALS = ("Be an independent MRR player", "Explore the surroundings and navigate")
@@ -38,7 +38,7 @@ def validate(changes, current):
     for k, lo, hi in (("speed", 60, 500), ("wheel_base_mm", 100, 600)):
         if type(c[k]) is not int or not lo <= c[k] <= hi:
             raise ValueError(f"{k} must be a whole number from {lo} to {hi}")
-    for k in ("auto_connect", "speak_aloud", "chat_missions", "photos", "own_name", "own_goals", "sounds"):
+    for k in ("auto_connect", "speak_aloud", "chat_missions", "photos", "own_name", "own_goals", "sounds", "room_lights"):
         if type(c[k]) is not bool:
             raise ValueError("Invalid " + k)
     if c["run_mode"] not in ("drive", "observe", "paused"):

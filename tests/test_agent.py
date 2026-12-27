@@ -178,7 +178,9 @@ def test_extras_are_only_offered_when_they_make_sense(agent):
     agent.mrr.session = {"roster": [{"id": "R", "headlight": {"enabled": True}, "laser": {"enabled": True}, "cameraServo": {"enabled": True}}]}
     assert {"look_up", "laser", "push"} <= set(did(agent)) and "headlight" not in did(agent)
     agent.mrr.frame, agent.mrr.frame_seq = picture(), 1                       # black
+    agent.store.save({"mission_goal": "switch your light on"})
     assert "headlight" in did(agent) and "headlight" not in did(agent, "headlight on")
+    agent.store.save({"mission_goal": ""})
     agent.last_laser = agent.last_up = time.monotonic()
     assert not {"look_up", "laser"} & set(did(agent))
     agent.store.save({"mission_goal": "Shine your laser at the wall"})
@@ -276,6 +278,38 @@ def test_photos_are_kept_even_when_no_host_works(agent, monkeypatch):
         return listed
     assert asyncio.run(go())[0]["caption"] == "The blue bean bag" and sent == ["The blue bean bag"]
     assert "take_photo" not in agent.actions() and "blue bean bag" in agent._situation((0, 0, 0)) and agent.history[-1]["result"] == "it is in your album"
+
+
+def test_it_makes_light_in_the_dark(agent, monkeypatch):
+    sent = []
+
+    async def call(event, payload, timeout=5):
+        sent.append(payload.get("entityId"))
+        return {"success": True}
+
+    async def command(kind, data=None):
+        sent.append(kind)
+
+    async def nothing(*_):
+        agent.mrr.frame_seq += 1
+    monkeypatch.setattr(agent.mrr, "call", call)
+    monkeypatch.setattr(agent.mrr, "command", command)
+    monkeypatch.setattr(agent, "_settle", nothing)
+    monkeypatch.setattr("slopdriver.agent.asyncio.sleep", nothing)
+    lamp = {"available": True, "state": "off", "type": "switch"}
+    home = {"connected": True, "entities": [{**lamp, "id": "rgb", "name": "RGB", "type": "light", "supportsColor": True}, {**lamp, "id": "desk", "name": "Desk"},
+                                            {**lamp, "id": "hers", "name": "Ann's room"}, {**lamp, "id": "lit", "name": "Lit", "state": "on"}]}
+    agent.mrr.rover, agent.mrr.session = "R", {"permissions": {"activities.control": True}, "homeAssistant": home, "roster": [{"id": "R", "headlight": {"enabled": True}}]}
+    agent.mrr.frame, agent.mrr.frame_seq = picture(), 1
+    asyncio.run(agent._make_light())
+    assert sent == ["desk", "rgb", "headlight"]                              # still dark after each
+    asyncio.run(agent._make_light())
+    assert sent[3:] == ["headlight"]                                         # the room lights are not switched on twice
+    out = io.BytesIO()
+    Image.new("RGB", (64, 48), "white").save(out, "JPEG")
+    agent.lit_at, agent.mrr.frame, agent.mrr.frame_seq = -9999, out.getvalue(), 99
+    asyncio.run(agent._make_light())
+    assert len(sent) == 4
 
 
 def test_a_mission_for_one_photo_ends_with_it(agent, monkeypatch):

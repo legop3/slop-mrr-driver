@@ -21,7 +21,7 @@ HOW TO DRIVE
 - back_up: reverse some centimetres. You cannot see behind you. Use it after a bump, then turn away.
 - look_up: tilt the camera up for a moment to see what is above: shelves, table tops, screens, signs, faces. Costs a few seconds.
 - push: shove a light, loose thing that is close in front of you, like a ball, plushie or empty box, about half a metre. Give its bbox_2d. Never push people, pets, robots, furniture, cables, bottles, or anything that could tip, spill or break. Good for playing, for moving something out of your way, or when asked.
-- headlight: switch your lamp on when it is too dark to see, off when it is bright.
+- headlight: switch your own lamp on or off when someone asks. In the dark it comes on by itself.
 - laser: shine your red laser pointer straight ahead for a few seconds, to show people what you mean or to play. Never when a person or animal is in the picture.
 - honk, dance: sound your horn once, or wiggle on the spot. To greet someone, celebrate or entertain.
 - tune: play a short melody you make up on your beeper. notes are MIDI numbers, 60 is middle C.

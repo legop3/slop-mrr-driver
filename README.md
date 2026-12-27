@@ -49,6 +49,8 @@ On a mission every step is two questions to the same model. First, with only the
 
 There is no separate object detector. The boxes and points are text the language model writes after looking at the picture.
 
+When the picture is very dark it switches on the MRR room lights, and its own headlight if that is not enough. If someone switches them off again it leaves them off for half an hour. This is code, not the model, which hardly ever thought of it. Turn it off in Settings.
+
 ### Its own goals
 
 Without a mission it chooses an overall goal for itself, like photographing every high shelf, and keeps it across restarts. From its notebook, the chat and what it saw lately it thinks of four, checks them for things it could not really do, and picks one. From then on the goal is one line in what it reads before each decision; how to go about it is up to the model. After ten minutes it may choose another. Missions come first.

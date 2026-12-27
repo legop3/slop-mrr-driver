@@ -66,7 +66,7 @@ class Agent:
         self.body, self.body_views, self.body_from = None, [], None       # outline of its own bars in the picture
         self.hints, self.hint_from, self.hint_read = deque(maxlen=4), {}, 0
         self.talking_until = self.busy_since = 0
-        self.left_dock_at = None
+        self.left_dock_at, self.lit_at, self.lamp_at = None, -9999, -9999
         self._dark, self.saw_robot = (-1, False), False
         self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
         self.tally = Counter(forward=0, bumps=0, refused=0)
@@ -295,6 +295,38 @@ class Agent:
             if (self.mrr.info.get("cameraServo") or {}).get("enabled"):
                 await self._tilt()
 
+    async def _make_light(self):
+        """In the dark, switch on the room lights, and its own headlight if that is not enough. The model never got round to it."""
+        m = self.mrr
+        if not self.dark:
+            return
+        # Whoever switches them off again wants it dark, so that is left alone for a while.
+        off = m.lights_off() if self.cfg["room_lights"] and time.monotonic() - self.lit_at > 1800 else []
+        for coloured in (False, True):
+            batch = [e for e in off if (e.get("type") == "light") is coloured]
+            if not batch or not self.dark:
+                continue
+            self.phase, self.lit_at, done = "Switching on the lights", time.monotonic(), []
+            for e in batch:
+                try:
+                    await m.light_on(e)
+                    done.append(str(e.get("name")))
+                except Exception as x:
+                    self.event("error", text=f"Light {e.get('name')}: {str(x)[:100]}")
+            if done:
+                self.event("lights", text="It was dark, switched on: " + ", ".join(done))
+            await asyncio.sleep(2)                      # until the lamps and the camera have adjusted
+            await self._settle(time.monotonic())
+        if self.dark and (m.info.get("headlight") or {}).get("enabled") and not m.state.get("headlightOn") and time.monotonic() - self.lamp_at > 120:
+            try:
+                await m.command("headlight", {"headlight": {"action": "on"}})
+                self.event("lights", text="It is dark, headlight on")
+            except Exception as e:                      # drive on without it
+                self.lamp_at = time.monotonic()
+                self.event("error", text="Headlight: " + str(e)[:100])
+            await asyncio.sleep(.5)
+            await self._settle(time.monotonic())
+
     async def _cancel_docking(self):
         """Homing runs on the rover itself and carries on by itself until told to stop.
 
@@ -325,6 +357,7 @@ class Agent:
                     await self.void("connection lost")
                     retry_at, delay = now + delay, min(60, delay * 2)
                     await self.mrr.connect()
+                    self.lit_at = -9999         # MRR switches them off by itself when nobody drives
                     delay = 2
                     continue
                 if self.mrr.session is None:
@@ -438,8 +471,7 @@ class Agent:
             acts.append("push")
         if (m.info.get("cameraServo") or {}).get("enabled") and last[-1:] != ["look_up"] and (now - self.last_up > 180 or "up" in asked.split()):
             acts.append("look_up")
-        if (m.info.get("headlight") or {}).get("enabled") and last[-1:] != ["headlight"] and (
-                m.state.get("headlightOn") or self.dark or "light" in asked):
+        if (m.info.get("headlight") or {}).get("enabled") and last[-1:] != ["headlight"] and "light" in asked:
             acts.append("headlight")
         if (m.info.get("laser") or {}).get("enabled") and last[-1:] != ["laser"] and (now - self.last_laser > 300 or "laser" in asked):
             acts.append("laser")
@@ -619,6 +651,7 @@ class Agent:
                     continue
                 if self.cfg["run_mode"] == "drive" and not self.mrr.docked():
                     await self._level_camera()
+                    await self._make_light()
                 await self._take_requests()
                 await self._maybe_choose_name()
                 await self._maybe_choose_goal()
