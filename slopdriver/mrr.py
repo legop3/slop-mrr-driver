@@ -326,9 +326,8 @@ class MRR:
         return str(reply["nickname"])[:32]
 
     async def say(self, text, aloud=False):
-        payload = {"text": text, "bot": True}
-        if aloud and self.permitted():
-            payload["tts"] = {"speak": True, "interruptOwn": False}
+        # It has to say so when a message is not to be spoken: MRR speaks whatever comes without that.
+        payload = {"text": text, "bot": True, "tts": {"speak": bool(aloud and self.permitted()), "interruptOwn": False}}
         await self.call("chat:send", payload)
 
     async def command(self, kind, data=None):

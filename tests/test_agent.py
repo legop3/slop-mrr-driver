@@ -987,3 +987,20 @@ def test_another_server_is_another_building(agent):
     assert agent.status()["tally"]["forward"] == 0
     asyncio.run(agent.change_settings({"mrr_url": "https://one.example"}))
     assert agent.album.count() == 1 and agent.purpose["goal"] == "find the seal"
+
+
+def test_a_link_is_sent_as_not_to_be_spoken(agent, monkeypatch):
+    sent = []
+
+    async def call(event, payload, timeout=5):
+        sent.append(payload)
+
+    async def share(_):
+        return "https://pictures.example/1.jpg"
+    monkeypatch.setattr(agent.mrr, "call", call)
+    monkeypatch.setattr(agent.mrr, "permitted", lambda: True)
+    monkeypatch.setattr(agent, "_share", share)
+    agent.store.save({"speak_aloud": True})
+    agent.last_said = -99
+    asyncio.run(agent._say("Look at this", True, 1))
+    assert [(p["text"], p["tts"]["speak"]) for p in sent] == [("Look at this", True), ("https://pictures.example/1.jpg", False)]
