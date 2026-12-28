@@ -148,11 +148,11 @@ def answers(agent, monkeypatch, **reply):
 def test_done_needs_a_second_look_to_agree(agent, monkeypatch):
     agent.new_mission("find the fish")
     d = {"act": "done", "plan": "", "see": ""}
-    answers(agent, monkeypatch, main_thing="a toy truck", is_goal=False, close=True)
+    answers(agent, monkeypatch, main_thing="a toy truck", is_goal=False, close=True, parts=[])
     asyncio.run(agent._other(d))
     assert agent.cfg["mission_goal"] and "toy truck" in agent.history[-1]["result"]
     assert "done" not in agent.actions()
-    answers(agent, monkeypatch, main_thing="fish plushie", is_goal=True, close=True)
+    answers(agent, monkeypatch, main_thing="fish plushie", is_goal=True, close=True, parts=[])
     asyncio.run(agent._other(d))
     assert agent.cfg["mission_goal"] == ""
 
@@ -964,14 +964,14 @@ def test_tells_in_pieces_and_only_then_is_done(agent, monkeypatch):
     async def quick(_):
         pass
     monkeypatch.setattr(agent.mrr, "say", say)
-    answers(agent, monkeypatch, main_thing="person", is_goal=True, close=False)
+    answers(agent, monkeypatch, main_thing="person", is_goal=True, close=False, parts=[{"part": "tell the story", "deed": 0}])
     asyncio.run(agent._other({"act": "done", "plan": "", "see": ""}))
-    assert "not told it yet" in agent.history[-1]["result"] and agent._there()
+    assert "still to do: tell the story" in agent.history[-1]["result"] and agent._there()
     answers(agent, monkeypatch, parts=["I woke up.", "I hit a box.", "The end."])
     monkeypatch.setattr("slopdriver.agent.asyncio.sleep", quick)
     asyncio.run(agent._other({"act": "tell", "about": "my day", "plan": "", "see": ""}))
-    assert said == ["I woke up.", "I hit a box.", "The end."] and agent.told and agent.cfg["mission_goal"]
-    answers(agent, monkeypatch, main_thing="person", is_goal=True, close=False)
+    assert said == ["I woke up.", "I hit a box.", "The end."] and agent.cfg["mission_goal"]
+    answers(agent, monkeypatch, main_thing="person", is_goal=True, close=False, parts=[])
     asyncio.run(agent._other({"act": "done", "plan": "", "see": ""}))
     assert agent.cfg["mission_goal"] == ""
 

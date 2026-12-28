@@ -28,8 +28,7 @@ from .world import LIGHTS, VAGUE, Contacts, Near, Odometry, Place, angle_words, 
 log = logging.getLogger("agent")
 PUSH = .5                    # metres to shove something
 CLEAR = .25                  # metres from the middle of the rover to a thing it stops for
-TELLING = re.compile(r"\b(tell|story|stories|joke|explain|introduce|poem|speech)\b")      # asks for more than a remark
-CALLS = {brain.EYES: "look", brain.TELL_SYSTEM: "tell", brain.SYSTEM: "decide", brain.LOOK_UP: "look up", brain.GOAL_SYSTEM: "think up goals", brain.CHOOSE_SYSTEM: "choose a goal",
+CALLS = {brain.EYES: "look", brain.TELL_SYSTEM: "tell", brain.PARTS_SYSTEM: "check what it did", brain.SYSTEM: "decide", brain.LOOK_UP: "look up", brain.GOAL_SYSTEM: "think up goals", brain.CHOOSE_SYSTEM: "choose a goal",
          brain.NAMING: "choose a name", brain.CHAT_SYSTEM: "chat", brain.REQUEST: "read a chat message"}
 DARK = 30                    # brightness (0..255) of a picture below which it needs its own headlight
 CAMERA_AHEAD = .14          # metres from the middle of the rover to its camera
@@ -65,7 +64,7 @@ class Agent:
         self.sights = deque(maxlen=60)        # what it reported seeing, for finding a name
         self.request_read, self.mission_since = 0, time.monotonic()
         self.goal_after, self.used = 0, {}
-        self.reached, self.told = None, False      # it drove up to what the mission needs: name, where it stopped, the picture it saw it in
+        self.reached = None                   # it drove up to what the mission needs: name, where it stopped, the picture it saw it in
         self.name_from = 15
         self.lens_locked, self.lens_tries = False, 0
         self.floor_drives, self.floor_locked, self.floor_from = deque(maxlen=40), False, None
@@ -241,7 +240,7 @@ class Agent:
             for seen in (self.sights, self.said, self.taken, self.hints, self.hint_from, self.effort, self.tally, self.used, self.pictures, self.events):
                 seen.clear()
             self.tally.update(forward=0, bumps=0, refused=0)
-            self.decision, self.doing, self.ai_text, self.told, self.saw_robot = None, None, "", False, False
+            self.decision, self.doing, self.ai_text, self.saw_robot = None, None, "", False
             self.chat_read = self.request_read = self.hint_read = self.mrr.chat_seq
             self.goal_after, self.talking_until, self.mission_since = 0, 0, time.monotonic()
             self.name_from = self.decisions + 15
@@ -266,7 +265,7 @@ class Agent:
         self.history.clear()
         self.effort.clear()
         self.place.landmarks.pop(brain.GOAL, None)
-        self.reached, self.told = None, False
+        self.reached = None
         self.epoch += 1
 
     @property
@@ -707,10 +706,8 @@ class Agent:
             acts.append("headlight")
         if (m.info.get("laser") or {}).get("enabled") and last[-1:] != ["laser"] and (now - self.last_laser > 300 or "laser" in asked):
             acts.append("laser")
-        if last[-1:] != ["tell:"] and TELLING.search(asked):
-            acts.append("tell")
         for act, rest in self._tools().items():
-            if last[-1:] != [act] and now - self.used.get(act, -9999) > rest:
+            if last[-1:] not in ([act], [act + ":"]) and now - self.used.get(act, -9999) > rest:
                 acts.append(act)
         # After a rejected "done" it has to do something first.
         if self.cfg["mission_goal"] and not (last and last[-1] == "done"):
@@ -719,7 +716,7 @@ class Agent:
 
     def _tools(self):
         """Extras this rover and server have, and how many seconds each rests after use."""
-        m, tools = self.mrr, {"note": 120, "take_photo": 40, "mark": 300, "dance": 400}
+        m, tools = self.mrr, {"tell": 60, "note": 120, "take_photo": 40, "mark": 300, "dance": 400}
         if self.cfg["sounds"] and m.may("rover.sound-horn") and ((m.info.get("media") or {}).get("audioPlayback") or {}).get("enabled"):
             tools["honk"] = 300
         if self.cfg["sounds"] and m.may("rover.play-midi"):
@@ -867,9 +864,7 @@ class Agent:
         where = " " + angle_words(self.place.relative(pose, *spot[:2])[0]) if spot else ""
         return (f"You found what your mission needs ({r['name']}), drove up to it and are right next to it now: it is{where}, within a step. "
                 "This close your low camera only sees what is under or behind it, so not seeing it here means nothing. Do not search on. "
-                + ("You have told what you were asked to tell. " if self.told else
-                   "Now do the rest of the mission, right here: tell. " if TELLING.search(self.cfg["mission_goal"].lower()) else "")
-                + "When all of the mission is done: done.")
+                "If there is more to the mission than getting here, do that now, right here. When all of it is done: done.")
 
     def _around(self, pose):
         return self.place.recall(pose, min(self.lens.hfov, 150) / 2)
@@ -1016,7 +1011,7 @@ class Agent:
             self.said.append(part.casefold())
             if n < len(parts) - 1:
                 await asyncio.sleep(max(3, len(part) / 14))         # about as long as it takes to speak it
-        self.told, self.talking_until = True, time.monotonic() + 60
+        self.talking_until = time.monotonic() + 60
         return "told it, " + str(len(parts)) + " pieces: " + parts[0][:60]
 
     def _keep(self, jpeg, caption):
@@ -1380,7 +1375,6 @@ class Agent:
                 finished = re.search(r"\blook(ing)? up\b", self.cfg["mission_goal"], re.I) and saw
             elif a == "tell":
                 result = await self._tell(d["about"])
-                finished = self.told and re.match(r"\W*(please )?(tell|explain|introduce)\b", self.cfg["mission_goal"], re.I) and "Told it."
             elif a == "laser":
                 self.last_laser, self.laser_on = time.monotonic(), True
                 try:
@@ -1435,7 +1429,7 @@ class Agent:
                 verdict = await self._check_done()
                 if verdict:
                     result = "not finished: " + verdict
-                    if self.told or not TELLING.search(self.cfg["mission_goal"].lower()):
+                    if "look shows" in verdict:             # it was not that; else it is there, and something is left to do
                         self.place.landmarks.pop(brain.GOAL, None)
                         self.reached = None
                 else:
@@ -1456,8 +1450,6 @@ class Agent:
         """Empty if a fresh look agrees the mission is finished, else what it saw instead."""
         if self.mrr.docked():
             return ""
-        if TELLING.search(self.cfg["mission_goal"].lower()) and not self.told:
-            return "you have not told it yet. Use tell"
         await self._settle()
         there = self._there()           # then it is the picture it saw it in that counts
         taken, picture = self.mrr.frame_at, await asyncio.to_thread(resize, there["picture"] if there else self.mrr.frame, 960, self.body)
@@ -1466,7 +1458,12 @@ class Agent:
                                           [("", picture)], brain.CHECK_SCHEMA, 80, .1))
         if not d["is_goal"]:
             return f"a second look shows {d['main_thing']}, not what the mission asks for. Keep looking"
-        return "" if d["close"] or there else "it is in sight but you are not next to it yet"
+        if not d["close"] and not there:
+            return "it is in sight but you are not next to it yet"
+        did = [f"{h['did']} -> {h['result']}" for h in self.history if h["did"] != "done"]
+        d = json.loads(await self.llm.see(brain.PARTS_SYSTEM, brain.parts(self.cfg["mission_goal"], did), [], brain.PARTS_SCHEMA, 330, .1))
+        left = [p["part"] for p in d["parts"] if not 0 < p["deed"] <= len(did)]
+        return "still to do: " + "; ".join(left) if left else ""
 
     # ---- lens --------------------------------------------------------------
     def _aspect(self):

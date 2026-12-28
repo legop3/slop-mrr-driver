@@ -161,6 +161,17 @@ def check(mission, hints, robots=""):
 
 CHECK_SCHEMA = _obj({"main_thing": _text(70), "is_goal": {"type": "boolean"}, "close": {"type": "boolean"}})
 
+# Asked apart from the picture: together with it, the model answers neither well.
+PARTS_SYSTEM = """You check whether a small robot has finished its mission. It has found what it was sent to and is next to it, so finding, looking for, going to and reaching things are done: leave those out.
+parts: every other thing the mission asks it to do, in order. Often there is nothing else, then parts is empty. Never add things the mission does not say.
+For each: part = the action, in a few words. deed = the number of the deed of the robot that did it, or 0 if none did.
+Answer with JSON."""
+PARTS_SCHEMA = _obj({"parts": {"type": "array", "minItems": 0, "maxItems": 5, "items": _obj({"part": _text(60), "deed": _int(0, 20)})}})
+
+
+def parts(mission, did):
+    return f'Mission: "{mission}"\nDeeds of the robot, oldest first:\n' + "\n".join(f"{n}. {d}" for n, d in enumerate(did, 1))
+
 TELL_SYSTEM = """You are a small robot (a Roomba with a camera) that drives around a real building, and you are about to speak to people out loud. Tell them what was asked for, in your own voice: warm, a bit funny, simple words.
 If it is about yourself, everything in it comes from the list of what really happened to you: pick two or three things that go well together, and say what you made of them. Never invent people, places or events. If it is a made-up story or a joke, you are free.
 parts: what you say, in 3 to 5 pieces of one or two sentences each, in order. The first one catches their interest, each one goes on from the one before, the last one is an ending. No lists, no emoji, no numbers read out from a log.
