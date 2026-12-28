@@ -922,3 +922,55 @@ def test_a_large_message_does_not_break_the_connection(tmp_path):
             assert m.connected and (await m.rename("Scoop")) == "Scoop"
             await m.disconnect()
     asyncio.run(go())
+
+
+def arrive(agent, monkeypatch, ends, ok):
+    """Drive up to a person two metres ahead, and stop at x = ends."""
+    async def move(d, m):
+        agent.odo.x, m.ok = ends, ok
+    monkeypatch.setattr(agent, "_move", move)
+    monkeypatch.setattr(type(agent.lens), "floor_point", lambda *_: (0, 2.0))
+    agent.mrr.frame = agent.view = picture()
+    d = {"act": "approach", "to": brain.GOAL, "name": "person", "x": 500, "y": 700, "plan": "", "boxes": []}
+    asyncio.run(agent._act(d, (0, 0, 0)))
+
+
+def test_knows_that_it_got_there_when_it_can_no_longer_see_it(agent, monkeypatch):
+    agent.new_mission("find the person and tell them a story")
+    arrive(agent, monkeypatch, 1.7, False)               # it bumped into the chair of the person
+    seen = {"doubt": "Only a monitor.", "goal_in_view": False, "things": []}
+    text = agent._situation(agent.odo.pose, seen)
+    assert "(person)" in text and "does not seem to be in the picture" not in text and "tell" in agent.actions()
+    kinds = [s["properties"]["act"]["const"] for s in brain.schema(agent.actions(), False, there=bool(agent._there()))["anyOf"]]
+    assert "done" in kinds and "tell" in kinds
+    agent.odo.x = .5
+    assert not agent._there() and "does not seem to be in the picture" in agent._situation(agent.odo.pose, seen)
+
+
+def test_a_bump_far_from_the_goal_is_not_there(agent, monkeypatch):
+    agent.new_mission("find the person")
+    arrive(agent, monkeypatch, .8, False)
+    assert agent.reached is None
+
+
+def test_tells_in_pieces_and_only_then_is_done(agent, monkeypatch):
+    agent.new_mission("find the person and tell them a story")
+    arrive(agent, monkeypatch, 1.87, True)
+    said = []
+
+    async def say(text, aloud=False):
+        said.append(text)
+
+    async def quick(_):
+        pass
+    monkeypatch.setattr(agent.mrr, "say", say)
+    answers(agent, monkeypatch, main_thing="person", is_goal=True, close=False)
+    asyncio.run(agent._other({"act": "done", "plan": "", "see": ""}))
+    assert "not told it yet" in agent.history[-1]["result"] and agent._there()
+    answers(agent, monkeypatch, parts=["I woke up.", "I hit a box.", "The end."])
+    monkeypatch.setattr("slopdriver.agent.asyncio.sleep", quick)
+    asyncio.run(agent._other({"act": "tell", "about": "my day", "plan": "", "see": ""}))
+    assert said == ["I woke up.", "I hit a box.", "The end."] and agent.told and agent.cfg["mission_goal"]
+    answers(agent, monkeypatch, main_thing="person", is_goal=True, close=False)
+    asyncio.run(agent._other({"act": "done", "plan": "", "see": ""}))
+    assert agent.cfg["mission_goal"] == ""

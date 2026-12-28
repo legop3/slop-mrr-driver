@@ -20,6 +20,7 @@ HOW TO DRIVE
 - turn_to: turn to face something you remember that is outside the picture. Give its text exactly. Always use this instead of turn_left and turn_right when you want to face something you remember: it knows the way.
 - back_up: reverse some centimetres. You cannot see behind you. Use it after a bump, then turn away.
 - look_up: tilt the camera up for a moment to see what is above: shelves, table tops, screens, signs, faces. Costs a few seconds.
+- tell: say something longer out loud, like a story, a joke, an explanation or who you are. "about" is what to tell; you find the words afterwards. For somebody in particular, go to them first.
 - push: shove a light, loose thing that is close in front of you, like a ball, plushie or empty box, about half a metre. Give its bbox_2d. Never push people, pets, robots, furniture, cables, bottles, or anything that could tip, spill or break. Good for playing, for moving something out of your way, or when asked.
 - headlight: switch your own lamp on or off when someone asks. In the dark it comes on by itself, and goes off again by itself.
 - laser: shine your red laser pointer straight ahead for a few seconds, to show people what you mean or to play. Never when a person or animal is in the picture.
@@ -81,17 +82,19 @@ ARGS = {
     "tune": {"notes": {"type": "array", "items": _int(48, 84), "minItems": 4, "maxItems": 12}, "beat": _int(6, 32)},
     "return_to": {"place": _text(40)},
     "turn_to": {"what": _text(80)},
+    "tell": {"about": _text(80)},
 }
 
 
-def schema(actions, goal_seen=None, talk=True, photo=False, places=(), lit=None, around=()):
-    """One JSON shape per action. goal_seen is None without a mission, else the answer from look()."""
+def schema(actions, goal_seen=None, talk=True, photo=False, places=(), lit=None, around=(), there=False):
+    """One JSON shape per action. goal_seen is None without a mission, else the answer from look().
+    there: it drove up to the goal and is still next to it, whatever this picture shows."""
     if goal_seen and "approach" in actions:
         # It has the goal in sight: no spinning away from it.
         actions = [a for a in actions if a not in ("turn_left", "turn_right", "look_up")]
     elif goal_seen is False:
         # It has just said the goal is not there: no driving up to it, no declaring victory.
-        actions = [a for a in actions if a not in ("done", "approach", "push", "take_photo")]
+        actions = [a for a in actions if a not in ("approach", "push", "take_photo") and (there or a != "done")]
     shapes = []
     for a in actions:
         # After a separate look the goal is already boxed.
@@ -100,7 +103,7 @@ def schema(actions, goal_seen=None, talk=True, photo=False, places=(), lit=None,
                 {"what": {"type": "string", "enum": [w for *_, w in around]}} if a == "turn_to" else
                 {"on": {"const": not lit}} if a == "headlight" and lit is not None else ARGS[a])
         shapes.append(_obj({"plan": _text(150),
-                            "act": {"const": a}, **args, **({"say": _text(180), **({"photo": {"type": "boolean"}} if photo else {})} if talk else {})}))
+                            "act": {"const": a}, **args, **({"say": _text(180), **({"photo": {"type": "boolean"}} if photo else {})} if talk and a != "tell" else {})}))
     return {"anyOf": shapes}
 
 
@@ -157,6 +160,27 @@ def check(mission, hints, robots=""):
 
 
 CHECK_SCHEMA = _obj({"main_thing": _text(70), "is_goal": {"type": "boolean"}, "close": {"type": "boolean"}})
+
+TELL_SYSTEM = """You are a small robot (a Roomba with a camera) that drives around a real building, and you are about to speak to people out loud. Tell them what was asked for, in your own voice: warm, a bit funny, simple words.
+If it is about yourself, everything in it comes from the list of what really happened to you: pick two or three things that go well together, and say what you made of them. Never invent people, places or events. If it is a made-up story or a joke, you are free.
+parts: what you say, in 3 to 5 pieces of one or two sentences each, in order. The first one catches their interest, each one goes on from the one before, the last one is an ending. No lists, no emoji, no numbers read out from a log.
+Answer with JSON."""
+TELL_SCHEMA = _obj({"parts": {"type": "array", "items": _text(230), "minItems": 3, "maxItems": 5}})
+
+
+def tell(about, name, *, mission="", used=(), goal="", deeds=(), photos=(), notes=(), tally="", chat=()):
+    """What it can draw on when it tells something."""
+    return "\n".join(filter(None, [
+        f"Your name: {name}." + (" You picked it yourself. Before that you were called " + ", ".join(used) + "." if used else ""),
+        f"What you are working on, your own idea: {goal}" if goal else "",
+        "What you did for it: " + "; ".join(deeds) if deeds else "",
+        "Photos you took, newest first: " + "; ".join(photos) if photos else "",
+        "Your notebook: " + " | ".join(notes) if notes else "",
+        tally,
+        "Chat just now:\n" + "\n".join(chat) if chat else "",
+        f"You were asked: {mission}" if mission else "",
+        f"Now tell: {about}"]))
+
 
 LOOK_UP = "You are the eyes of a small robot that just tilted its camera up. Report only what is really in the picture. Answer with JSON."
 LOOK_UP_ASK = "saw: what is up there, most interesting first, with any readable text, under 25 words."
@@ -272,12 +296,15 @@ def parse(text, actions, seen=None):
         d = {**d, **seen}
         if "goal_in_view" in seen and d.get("act") in ("approach", "push"):
             d["to"] = GOAL
+            # Its own word for it, so that it knows later what it drove up to.
+            box = d.get("bbox_2d") or ()
+            d["name"] = next((t["label"] for t in d.get("things") or () if len(box) == len(t["bbox_2d"]) == 4 and max(abs(p - q) for p, q in zip(box, t["bbox_2d"])) < 60), "")
     if "things" in d:
         d["boxes"], d["see"] = boxes(d["things"]), ", ".join(t["label"] for t in d["things"])
     a = d.get("act")
     if a not in actions:
         raise ValueError(f"Action not available: {a}")
-    out = {"act": a, "boxes": d.get("boxes") or [], "photo": d.get("photo") is True, "goal_in_view": d.get("goal_in_view"), **{k: " ".join(str(d.get(k) or "").split()) for k in ("see", "plan", "say", "doubt")}}
+    out = {"act": a, "boxes": d.get("boxes") or [], "photo": d.get("photo") is True, "goal_in_view": d.get("goal_in_view"), **{k: " ".join(str(d.get(k) or "").split()) for k in ("see", "plan", "say", "doubt", "name")}}
     for k, spec in (ARGS.get(a) or {}).items():
         v = d.get(k)
         if spec["type"] == "integer":
@@ -305,7 +332,7 @@ def parse(text, actions, seen=None):
 
 def describe_action(d):
     a = d["act"]
-    return {"go": lambda: "go: " + (d["to"] or "open floor"), "approach": lambda: "approach: " + (d["to"] or "it"),
+    return {"go": lambda: "go: " + (d["to"] or "open floor"), "approach": lambda: "approach: " + (d.get("name") or d["to"] or "it"), "tell": lambda: "tell: " + d["about"],
             "push": lambda: "push: " + (d["to"] or "it"),
             "turn_left": lambda: f"turn_left {d['degrees']}", "turn_right": lambda: f"turn_right {d['degrees']}",
             "back_up": lambda: f"back_up {d['cm']} cm", "wait": lambda: f"wait {d['seconds']} s",
@@ -319,7 +346,7 @@ def _side(box, half):
     return "straight ahead" if abs(b) < 10 else f"{abs(b)} degrees {'left' if b > 0 else 'right'}"
 
 
-def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", seen=None, hints=(), giver="", purpose="", half=55, around=(), album=(), can=("go", "turn_left", "turn_right")):
+def situation(*, mission, name, history, chat, sensors, place, battery, extra=(), said=(), robots="", seen=None, hints=(), giver="", purpose="", half=55, around=(), album=(), can=("go", "turn_left", "turn_right"), there=""):
     """The changing half of the prompt. Plain sentences: a 4B model reads those best."""
     out = ["Your name: " + name + ".",
            (f"MISSION from {giver or 'your operator'}: " + mission) if mission else
@@ -360,6 +387,8 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
         if seen["goal_in_view"]:
             out.append("What your mission needs IS in the picture, " + _side(seen["bbox_2d"], half) +
                        ". If you are next to it, or can get no closer, the mission is finished: done. Otherwise approach drives up to it.")
+        elif there:
+            out.append(there)
         else:
             out.append("What your mission needs does not seem to be in the picture. " + seen["doubt"] + " If it is in what you know is around you, turn_to that. "
                        "Otherwise work out where it could be and go there.")

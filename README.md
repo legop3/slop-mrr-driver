@@ -38,6 +38,7 @@ The model gets the current camera picture and a short plain-text description of 
 | `take_photo` | Keeps the picture in its album with a caption, and shows it in chat |
 | `mark`, `return_to` | Names the spot it is on; turns toward a place it knows |
 | `new_goal` | Chooses another overall goal |
+| `tell` | A story, a joke or who it is, in several spoken pieces. It writes them itself, from what it really did |
 | `honk`, `tune`, `dance` | Horn, a melody it makes up, a wiggle on the spot |
 | `wait`, `dock`, `undock`, `headlight`, `done` | |
 
