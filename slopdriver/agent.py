@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import pathlib
+import random
 import re
 import time
 from collections import Counter, deque
@@ -716,11 +717,13 @@ class Agent:
 
     def _tools(self):
         """Extras this rover and server have, and how many seconds each rests after use."""
-        m, tools = self.mrr, {"tell": 60, "note": 120, "take_photo": 40, "mark": 300, "dance": 400}
+        m, tools = self.mrr, {"note": 120, "take_photo": 40, "mark": 300, "dance": 400}
         if self.cfg["sounds"] and m.may("rover.sound-horn") and ((m.info.get("media") or {}).get("audioPlayback") or {}).get("enabled"):
             tools["honk"] = 300
         if self.cfg["sounds"] and m.may("rover.play-midi"):
             tools["tune"] = 600
+        if self.cfg["mission_goal"] or self._addressed():       # by itself, with nobody listening, it would only talk to the walls
+            tools["tell"] = 120
         if self._places():
             tools["return_to"] = 120
         if self.purpose and not self.cfg["mission_goal"] and time.time() - self.purpose["since"] > 600:
@@ -993,12 +996,14 @@ class Agent:
         """Something longer, in pieces with time to speak each. It writes it itself, from what it really did."""
         epoch, s = self.epoch, self.store
         self.phase = "Thinking of what to tell"
-        t, goal = self.tally, self.purpose or {}
+        goal = self.purpose or {}
+        # Other ones each time, so that the stories are not all the same.
+        seen = list(dict.fromkeys(f["name"] for f in self.finds.list() if not VAGUE.search(f["name"])))
         d = json.loads(await self.llm.see(brain.TELL_SYSTEM, brain.tell(
-            about, self.cfg["nickname"], mission=self.cfg["mission_goal"], used=json.loads(s.get("old_names") or "[]")[-3:],
+            about, self.cfg["nickname"], mission=self.cfg["mission_goal"], things=random.sample(seen, min(12, len(seen))),
             goal=goal.get("goal", ""), deeds=list(goal.get("deeds") or ())[-5:],
-            photos=list(dict.fromkeys(p["caption"][:90] for p in self.album.list(12))), notes=s.facts()[-8:],
-            tally=f"Since you started today you made {t['forward']} drives and bumped into things {t['bumps']} times.",
+            photos=[caption[:90] for caption, _ in self.taken], notes=s.facts()[-8:],
+            lately=[f"{h['did']} -> {h['result']}" for h in self.history],
             chat=[f"{c['name']}: {c['text']}" for c in self._chat()]), [], brain.TELL_SCHEMA, 420, .8))
         parts = [p for p in (" ".join(re.sub(r"https?://\S+", "", p).split()) for p in d["parts"]) if len(p) > 1]
         self.phase = "Telling"

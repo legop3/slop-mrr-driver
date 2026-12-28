@@ -10,7 +10,7 @@ import re
 MAX_LEG = 2.5
 GOAL = "what the mission needs"
 
-SYSTEM = """You are the driver of a small round robot (34 cm wide, a Roomba with a camera) in a real building. You see through its front camera, a few centimetres above the floor. You alone decide where it goes. People watch and chat with you.
+SYSTEM = """You are the driver of a small round robot (34 cm wide, with a camera) in a real building. You see through its front camera, a few centimetres above the floor. You alone decide where it goes. People watch and chat with you.
 
 HOW TO DRIVE
 - Pointing: x is 0 at the left edge of the picture and 1000 at the right edge; y is 0 at the top and 1000 at the bottom. Floor is always below the horizon: y 550 is far away, y 950 is right in front of you.
@@ -172,22 +172,23 @@ PARTS_SCHEMA = _obj({"parts": {"type": "array", "minItems": 0, "maxItems": 5, "i
 def parts(mission, did):
     return f'Mission: "{mission}"\nDeeds of the robot, oldest first:\n' + "\n".join(f"{n}. {d}" for n, d in enumerate(did, 1))
 
-TELL_SYSTEM = """You are a small robot (a Roomba with a camera) that drives around a real building, and you are about to speak to people out loud. Tell them what was asked for, in your own voice: warm, a bit funny, simple words.
-If it is about yourself, everything in it comes from the list of what really happened to you: pick two or three things that go well together, and say what you made of them. Never invent people, places or events. If it is a made-up story or a joke, you are free.
+TELL_SYSTEM = """You are a small robot with a camera that drives around a real building, and you are about to speak to people out loud. Tell them what was asked for, in your own voice: warm, a bit funny, simple words.
+If it is about yourself, tell one thing that happened to you here, from the lists below: where you were, what was odd about it, how it ended. Name the things you saw. Not what kind of machine you are or what you are for, and no introduction. Never invent people, places or events. If it is a made-up story or a joke, you are free, but it is not about robots.
 parts: what you say, in 3 to 5 pieces of one or two sentences each, in order. The first one catches their interest, each one goes on from the one before, the last one is an ending. No lists, no emoji, no numbers read out from a log.
 Answer with JSON."""
 TELL_SCHEMA = _obj({"parts": {"type": "array", "items": _text(230), "minItems": 3, "maxItems": 5}})
 
 
-def tell(about, name, *, mission="", used=(), goal="", deeds=(), photos=(), notes=(), tally="", chat=()):
+def tell(about, name, *, mission="", goal="", deeds=(), photos=(), things=(), notes=(), lately=(), chat=()):
     """What it can draw on when it tells something."""
     return "\n".join(filter(None, [
-        f"Your name: {name}." + (" You picked it yourself. Before that you were called " + ", ".join(used) + "." if used else ""),
+        f"Your name: {name}.",
         f"What you are working on, your own idea: {goal}" if goal else "",
         "What you did for it: " + "; ".join(deeds) if deeds else "",
         "Photos you took, newest first: " + "; ".join(photos) if photos else "",
         "Your notebook: " + " | ".join(notes) if notes else "",
-        tally,
+        "Things you have come across here: " + ", ".join(things) if things else "",
+        "What you did in the last minutes, oldest first: " + "; ".join(lately) if lately else "",
         "Chat just now:\n" + "\n".join(chat) if chat else "",
         f"You were asked: {mission}" if mission else "",
         f"Now tell: {about}"]))
@@ -203,7 +204,7 @@ ABILITIES = """You are only wheels, a camera and a speaker: no arms, no hands, n
 find = drive around until you see a certain thing or robot, and go up to it; visit = drive to a place and see what is there; look_up = tilt the camera at shelves, tables, signs; photograph = post a picture with a caption in chat; note = write down a fact, a count or a place, kept for days; ask = ask the people in chat something; tell = tell them something; push = shove one light loose thing half a metre; laser = point a red dot at something; honk; tune = play a melody you make up; dance = wiggle on the spot."""
 MEANS = ["find", "visit", "look_up", "photograph", "note", "ask"]     # with the toys in here every goal is a toy
 
-GOAL_SYSTEM = f"""You are the mind of a small robot (a Roomba with a camera) that drives around a real building full of people's things. Nobody tells you what to do: you choose what your days are about.
+GOAL_SYSTEM = f"""You are the mind of a small robot with a camera that drives around a real building full of people's things. Nobody tells you what to do: you choose what your days are about.
 {ABILITIES}
 Think of four overall goals for the next hours, as different from each other as you can. Each is a project of its own kind: a quest for something, a collection of photos, a survey, a mystery to solve, a friendship with another robot, a game with the people in chat. It takes many drives to many spots and has a clear end. "with": the two or three abilities it is done with. "goal": one plain sentence starting with a verb, under 20 words. Build on things you really saw or were told, not on what you have already finished looking at. Kind to people, robots and their things. Never about photographing people, docking or charging.
 Answer with JSON."""
@@ -222,7 +223,7 @@ def choose_schema(n):
                  "choice": {"type": "integer", "minimum": 1, "maximum": n}, "why": _text(110), "done_when": _text(110), "say": _text(150)})
 
 
-REVIEW_SYSTEM = """You are the mind of a small robot (a Roomba with a camera) and look back at the overall goal you chose for yourself. Judge by your deeds, not by your wishes.
+REVIEW_SYSTEM = """You are the mind of a small robot with a camera and look back at the overall goal you chose for yourself. Judge by your deeds, not by your wishes.
 achieved: what of the goal your deeds have brought, under 16 words, or "nothing". missing: what is really still missing, under 12 words, or "nothing".
 verdict: "reached" when your deeds did what the goal says, even if not perfectly; doing the same thing again adds nothing. "carry on" when something is missing that you can still do. "give up", when it is on offer: you have tried for long and got nowhere, or it can't be done here.
 say: one short, natural sentence telling the people in chat what came of your own goal, true to your deeds.

@@ -1004,3 +1004,9 @@ def test_a_link_is_sent_as_not_to_be_spoken(agent, monkeypatch):
     agent.last_said = -99
     asyncio.run(agent._say("Look at this", True, 1))
     assert [(p["text"], p["tts"]["speak"]) for p in sent] == [("Look at this", True), ("https://pictures.example/1.jpg", False)]
+
+
+def test_long_talks_need_a_reason(agent):
+    assert "tell" not in did(agent)
+    agent.store.save({"mission_goal": "cheer up the people"})
+    assert "tell" in did(agent)
