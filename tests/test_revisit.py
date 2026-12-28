@@ -73,3 +73,12 @@ def test_shifting_keeps_what_it_moved_since():
     o.move(1, 0)
     o.shift(was, (1, 1, math.pi / 2))
     assert math.dist(o.pose[:2], (1, 2)) < .001 and abs(o.heading - math.pi / 2) < .001
+
+
+def test_forgets_the_least_certain_view_when_it_has_too_many():
+    import numpy as np
+    from slopdriver.revisit import KEEP
+    v = Views()
+    for n in range(KEEP + 5):
+        v.settle((np.zeros((3, 2)), np.ones(3)), (n * .5, 0, 0), [])
+    assert len(v.kept) == KEEP

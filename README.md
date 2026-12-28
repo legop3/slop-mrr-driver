@@ -103,7 +103,7 @@ The wheels lose track in every slip and shove. So each picture is compared with 
 
 The map also shows which floor it drove over, where it bumped into something, and where its touchless bumper sensed something it never touched. Things felt fade after 15 minutes, because robots and toys move on. All of it reaches the model as plain sentences; it still picks every move.
 
-Things it sees go into an index with small photos (the Things button), kept for good in `/data/finds`. The photos decide what is the same thing, since the model calls it something else in every other picture. People are left out. Click a thing on the map or in the index to open it, and "Bigger" for a large map that can be moved and zoomed.
+Things it sees go into an index with small photos (the Things button), kept for good in `/data/places/<server>/finds`. The photos decide what is the same thing, since the model calls it something else in every other picture. People are left out. Click a thing on the map or in the index to open it, and "Bigger" for a large map that can be moved and zoomed.
 
 Bumper or cliff sensors that are permanently on are detected and ignored once the rover has moved 25 cm with them still on. The dashboard lists them.
 
@@ -115,6 +115,8 @@ Bumper or cliff sensors that are permanently on are detected and ignored once th
 - The dashboard only listens on this computer. To open it from other devices on your network, set a dashboard password in Settings (the user name is `driver`), put `DASHBOARD_BIND=0.0.0.0` in a file named `.env` next to `compose.yaml`, and run `docker compose up -d`. Don't forward that port to the internet: there is no encryption. Use a VPN like Tailscale or WireGuard, or a reverse proxy with TLS.
 
 Environment variables: `LLM_URL` uses an already running llama-server instead of starting one. `RECORD_GB` is the space for recordings (10 by default, 0 turns them off).
+
+Every MRR server is another building with other rovers, so what it remembers is kept for each server apart, in `/data/places/<server>`: notes, things, photos, goals, camera measurements, its name, its mission and its keys. Change the server address in Settings and it starts fresh there; change it back and it knows the old place again.
 
 Upgrading from the old version keeps your server address, nickname and identity. The old Ollama model in the volume is not used any more; `docker compose exec slop-mrr-driver rm -r /data/models/blobs /data/models/manifests` frees its 3.2 GB.
 

@@ -22,7 +22,7 @@ from .mrr import MRR
 from .pilot import Move, Pilot
 from .recorder import Recorder
 from .revisit import Views, common, features
-from .store import FREE_ROAM
+from .store import FREE_ROAM, validate
 from .world import LIGHTS, VAGUE, Contacts, Near, Odometry, Place, angle_words, colour_name
 
 log = logging.getLogger("agent")
@@ -64,7 +64,6 @@ class Agent:
         self.last_photo = -99
         self.sights = deque(maxlen=60)        # what it reported seeing, for finding a name
         self.request_read, self.mission_since = 0, time.monotonic()
-        self.purpose = json.loads(store.get("purpose") or "null")       # the overall goal it chose
         self.goal_after, self.used = 0, {}
         self.reached, self.told = None, False      # it drove up to what the mission needs: name, where it stopped, the picture it saw it in
         self.name_from = 15
@@ -80,8 +79,8 @@ class Agent:
         self.levelled, self.laser_on, self.last_laser, self.last_up = False, False, -999, -999
         self.tally = Counter(forward=0, bumps=0, refused=0)
         self.seconds = deque(maxlen=50)
-        self.finds = Finds(store.db, pathlib.Path(data_dir) / "finds")
-        self.album, self.view = photos.Album(store.db, pathlib.Path(data_dir) / "photos"), None       # view = the picture it is deciding on
+        self.view = None                      # the picture it is deciding on
+        self._remember()
         self.taken = deque(maxlen=4)          # the photos it meant to take, not the ones that went along with chat
         self.epoch = 0                        # bumped whenever pending decisions become void
         self.tasks, self.camera_task = [], None
@@ -217,6 +216,40 @@ class Agent:
                     small = await asyncio.to_thread(resize, m.frame, 480)
                     self.rec.write("camera", picture=self.rec.picture(small), pose=[round(v, 3) for v in self.odo.pose])
 
+    def _remember(self):
+        """Take up what it knows of this server."""
+        s = self.store
+        self.mrr.identity = s.identity
+        self.purpose = json.loads(s.get("purpose") or "null")       # the overall goal it chose
+        self.finds, self.album = Finds(s.db, s.folder / "finds"), photos.Album(s.db, s.folder / "photos")
+
+    async def change_settings(self, changes):
+        """Returns what changed. Another server is another building: nothing it has in mind goes along."""
+        new, here = validate(changes, self.cfg), self.store.folder
+        if any(new[k] != self.cfg[k] for k in ("mrr_url", "nickname", "cookie_user_id", "admin_token")):
+            await self.void("settings changed")
+            await self._leave()
+        changed = self.store.save(changes)
+        if "nickname" in changed and "own_name" not in changed:
+            self.store.save({"own_name": False})            # a name typed in by hand stays
+        if self.store.folder != here:
+            self.epoch += 1
+            self._remember()
+            self._new_place()
+            self.mrr._clear()
+            self.mrr.unfit.clear()
+            for seen in (self.sights, self.said, self.taken, self.hints, self.hint_from, self.effort, self.tally, self.used, self.pictures, self.events):
+                seen.clear()
+            self.tally.update(forward=0, bumps=0, refused=0)
+            self.decision, self.doing, self.ai_text, self.told, self.saw_robot = None, None, "", False, False
+            self.chat_read = self.request_read = self.hint_read = self.mrr.chat_seq
+            self.goal_after, self.talking_until, self.mission_since = 0, 0, time.monotonic()
+            self.name_from = self.decisions + 15
+            self.rec.write("server", url=self.cfg["mrr_url"])
+            self.event("connection", text="Now at " + self.store.folder.name + (", for the first time" if not self.finds.items and not self.store.facts() else ""))
+        self.apply_settings()
+        return changed
+
     def apply_settings(self):
         c = self.cfg
         self.mrr.settings = c
@@ -324,11 +357,14 @@ class Agent:
         chat = [f"{m['name']}: {m['text'][:90]}" for m in self.mrr.chat if not m["mine"] and not m.get("bot") and "http" not in m["text"]][-6:]
         text = brain.reflect(self.cfg["nickname"], notes=self.store.facts(8), robots=self._robots(),
                              seen=list(dict.fromkeys(self.sights))[-1:-40:-5], chat=chat, wish=wish)
+        epoch = self.epoch
         ideas = json.loads(await self.llm.see(brain.GOAL_SYSTEM, text, [], brain.GOAL_SCHEMA, 330, .9))["ideas"]
         past = json.loads(self.store.get("past_goals") or "[]")     # shown to it, these only get copied
         ideas = [i for i in ideas if i["goal"] not in past] or ideas
         listed = "\n".join(f"{n}. {i['goal']}" for n, i in enumerate(ideas, 1))
         d = json.loads(await self.llm.see(brain.CHOOSE_SYSTEM, text + "\nYour ideas:\n" + listed + ("\nChoose idea 1 unless it is unkind." if wish else ""), [], brain.choose_schema(len(ideas)), 330, .3))
+        if epoch != self.epoch:
+            return
         self.purpose = {"goal": ideas[max(1, min(len(ideas), d["choice"])) - 1]["goal"], "why": d["why"], "done_when": d["done_when"], "since": time.time(), "deeds": []}
         self.store.put("purpose", json.dumps(self.purpose))
         self.event("goal", text=self.purpose["goal"], why=d["why"], ideas=[i["goal"] for i in ideas])
@@ -929,7 +965,10 @@ class Agent:
             lines.append("You remember: " + " | ".join(self.store.facts()))
         lines += ["Chat:"] + [("NEW " if c["new"] else "") + f"{c['name']}: {c['text']}" for c in self._chat()]
         self.chat_read = upto
+        epoch = self.epoch
         d = json.loads(await self.llm.see(brain.CHAT_SYSTEM, "\n".join(lines), [], brain.CHAT_SCHEMA, 140, .5))
+        if epoch != self.epoch:
+            return
         if d.get("remember"):
             self.store.remember(d["remember"])
         await self._say(d.get("say"), True)

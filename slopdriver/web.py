@@ -140,13 +140,7 @@ async def action(request):
         elif op == "new_goal":
             a.end_goal()
         elif op == "settings":
-            changed = a.store.save(p.get("settings") or {})
-            if "nickname" in changed and "own_name" not in changed:
-                a.store.save({"own_name": False})       # a name typed in by hand stays
-            if changed & {"mrr_url", "nickname", "cookie_user_id", "admin_token"}:
-                await a.void("settings changed")
-                await a.mrr.disconnect()
-            a.apply_settings()
+            await a.change_settings(p.get("settings") or {})
         elif op == "connect":
             a.store.save({"auto_connect": bool(p.get("on"))})
         elif op == "chat":

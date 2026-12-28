@@ -974,3 +974,16 @@ def test_tells_in_pieces_and_only_then_is_done(agent, monkeypatch):
     answers(agent, monkeypatch, main_thing="person", is_goal=True, close=False)
     asyncio.run(agent._other({"act": "done", "plan": "", "see": ""}))
     assert agent.cfg["mission_goal"] == ""
+
+
+def test_another_server_is_another_building(agent):
+    asyncio.run(agent.change_settings({"mrr_url": "https://one.example"}))
+    agent.album.add(picture(), "the seal", "Oreo")
+    agent.sights.append("seal")
+    agent.purpose = {"goal": "find the seal", "since": 0}
+    agent.store.put("purpose", json.dumps(agent.purpose))
+    asyncio.run(agent.change_settings({"mrr_url": "https://two.example"}))
+    assert not agent.album.count() and not agent.sights and agent.purpose is None and agent.mrr.identity == agent.store.identity
+    assert agent.status()["tally"]["forward"] == 0
+    asyncio.run(agent.change_settings({"mrr_url": "https://one.example"}))
+    assert agent.album.count() == 1 and agent.purpose["goal"] == "find the seal"

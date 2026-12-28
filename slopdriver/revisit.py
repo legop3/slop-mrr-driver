@@ -162,5 +162,5 @@ class Views:
         if not any(apart < .03 and abs(yaw) < math.radians(6) for _, _, yaw, _, apart in found):       # else it has this view
             self.kept.append((view, float(cx), float(cy), h, sh, sp, note))
             if len(self.kept) > KEEP:
-                self.kept.remove(max(self.kept[:-10], key=lambda k: k[4] + k[5]))
+                del self.kept[max(range(len(self.kept) - 10), key=lambda i: self.kept[i][4] + self.kept[i][5])]
         return x, y, h
