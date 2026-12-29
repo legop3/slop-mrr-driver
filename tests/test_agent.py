@@ -444,14 +444,20 @@ def test_it_leaves_the_name_alone_when_switched_off(agent, monkeypatch):
     assert agent.cfg["nickname"] == "SlopDriver"
 
 
-def test_refusal_says_where_there_is_room(agent):
+def test_what_it_thinks_it_sees_never_overrules_a_drive(agent, monkeypatch):
+    moves = []
+
+    async def move(d, m):
+        moves.append(m)
+    monkeypatch.setattr(agent, "_move", move)
     agent.mrr.frame = picture(640, 480)
-    d = {"y": 620, "boxes": [("sofa", [0, 100, 520, 640])]}
-    agent._note_things(d, (0, 0, 0))
-    a, b = map(int, re.search(r"room for you at x (\d+) to (\d+)", agent._room(d, (0, 0, 0))).groups())
-    assert 550 <= a <= 850 and b == 900
-    agent._note_things({"boxes": [("wall", [0, 100, 1000, 700])]}, (0, 0, 0))
-    assert "turn" in agent._room(d, (0, 0, 0)) and " x " not in agent._room(d, (0, 0, 0))
+    d = {"act": "go", "to": "floor ahead", "x": 500, "y": 620, "plan": "", "boxes": []}
+    asyncio.run(agent._act(d, (0, 0, 0)))
+    agent._note_things({"boxes": [("bins", [0, 100, 1000, 700])]}, (0, 0, 0))
+    asyncio.run(agent._act(d, (0, 0, 0)))
+    assert len(moves) == 2 and moves[0].target == moves[1].target
+    seen = {"things": [], "open_floor": {"left": False, "middle": False, "right": False}}
+    assert "no open floor" not in agent._situation((0, 0, 0), seen) and "go" in agent.actions()
 
 
 def test_it_knows_who_the_other_robots_are(agent):
@@ -460,12 +466,6 @@ def test_it_knows_who_the_other_robots_are(agent):
                          "roster": [{"id": "WALL-E", "color": "#FFF94F"}, {"id": "Freaky", "color": "#E303FC"}, {"id": "Splat", "docking": {"phase": "charging"}}]}
     text = agent._robots()
     assert "You are the yellow robot WALL-E." in text and "Freaky (purple, driven by Ann); Splat (on its dock)" in text
-
-
-def test_no_going_forward_where_nothing_has_room(agent):
-    did(agent, "go: floor")
-    agent.history[-1]["result"] = "not driven: sofa is in the way there, you are too wide to pass. Nothing ahead has room for you: turn"
-    assert not {"go", "approach", "push"} & set(agent.actions()) and "turn_left" in agent.actions()
 
 
 def test_push_only_with_a_clear_way_to_the_thing(agent, monkeypatch):
@@ -482,7 +482,7 @@ def test_push_only_with_a_clear_way_to_the_thing(agent, monkeypatch):
         agent._note_things({"boxes": boxes}, (0, 0, 0))
         asyncio.run(agent._act(ball, (0, 0, 0)))
         assert len(moves) == allowed
-    assert "shark is in the way" in agent.history[-1]["result"]
+    assert "shark is in between" in agent.history[-1]["result"]
 
 
 def test_using_the_laser_is_the_whole_mission(agent, monkeypatch):
@@ -780,7 +780,7 @@ def test_it_knows_how_long_it_has_been_at_it(agent):
     for _ in range(12):
         agent._record(d, "not driven: cardboard box is in the way there, you are too wide to pass.")
     text = " ".join(agent._so_far())
-    assert "12 actions" in text and "cardboard box 12 times" in text
+    assert "12 actions" in text
     agent.new_mission("another")
     assert not agent._so_far()
 

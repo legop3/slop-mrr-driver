@@ -85,7 +85,7 @@ It makes a remark of its own at most every 75 seconds while people are chatting,
 
 Every decision takes two looks at the same picture. In the first the model only reports what is there: the nearest things on the floor, and whether what the mission needs is among them. In the second it decides, and only then is it told about the past: its last ten actions, what it saw in the directions outside the picture, how long it has been at it, and what keeps getting in its way. It can't be one question: with the past in front of it, a small model reports remembered things as if they were in the picture.
 
-The things from the first look are boxed. They are kept on a floor plan for 12 seconds, because the thing it is about to clip has often just left the picture. If the rover is too wide to pass one, it stops short of it, or the move is refused, the model is told which part of the picture has room, and it picks again.
+The things from the first look are boxed and put on a floor plan, so that the model can be told what is around it. They never stop or shorten a drive: judging by the boxes what is in the way overruled two of three drives, often wrongly. Only what the rover feels does: its bumper, its floor sensors, and a line straight back into what it just hit.
 
 It knows the other robots by name, colour and driver from MRR's list. It can't reliably tell two similar greens apart, and coloured room light doesn't help.
 

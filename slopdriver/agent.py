@@ -28,7 +28,6 @@ from .world import LIGHTS, VAGUE, Contacts, Near, Odometry, Place, angle_words, 
 
 log = logging.getLogger("agent")
 PUSH = .5                    # metres to shove something
-CLEAR = .25                  # metres from the middle of the rover to a thing it stops for
 CALLS = {brain.EYES: "look", brain.TELL_SYSTEM: "tell", brain.PARTS_SYSTEM: "check what it did", brain.SYSTEM: "decide", brain.LOOK_UP: "look up", brain.GOAL_SYSTEM: "think up goals", brain.CHOOSE_SYSTEM: "choose a goal",
          brain.NAMING: "choose a name", brain.CHAT_SYSTEM: "chat", brain.REQUEST: "read a chat message"}
 DARK = 30                    # brightness (0..255) of a picture below which it needs its own headlight
@@ -689,8 +688,6 @@ class Agent:
         results = [h["result"] for h in self.history]
         if len(last) > 1 and last[-1] == "back_up" and "bumped" in results[-2]:
             acts = [a for a in acts if a not in ("approach", "go")]
-        elif results and "Nothing ahead has room" in results[-1]:
-            acts = [a for a in acts if a not in ("go", "approach")]       # only a turn or backing up changes that
         # Two turns in a row have shown it all there is to see from one spot.
         # A third is where it starts to spin in circles, so then it drives, if it can.
         if "go" not in acts or not (len(last) > 1 and all(a in ("turn_left", "turn_right", "turn_to:") for a in last[-2:])):
@@ -818,8 +815,7 @@ class Agent:
         if self.contacts.cliff and not m.docked():
             out.append("A floor sensor sees a drop-off at your front edge. back_up first.")
         if self.near.now and not m.docked():
-            out.append("Without touching it, your bumper senses something within a few centimetres: " + Near.words(self.near.now) +
-                       ". There is no room to drive that way.")
+            out.append("Without touching it, your bumper senses something within a few centimetres: " + Near.words(self.near.now) + ".")
         b = m.battery()
         battery = ""
         if b["percent"] is not None:
@@ -882,9 +878,6 @@ class Agent:
             minutes = round((time.monotonic() - self.mission_since) / 60)
             out.append((f"You have been on this mission for {minutes} minutes: " if self.cfg["mission_goal"] and minutes else "So far: ") +
                        f"{e['total']} actions, {e['did go'] + e['did approach']} of them drives.")
-        often = [f"{k[3:]} {n} times" for k, n in e.most_common() if k.startswith("by ") and n > 2][:3]
-        if often:
-            out.append("What kept you from getting through: " + ", ".join(often) + ". Another way round, or somewhere else, may work better.")
         return out
 
     # ---- the loop ----------------------------------------------------------
@@ -1133,9 +1126,6 @@ class Agent:
             self.doing["result"] = result
         self.effort["did " + d["act"]] += 1
         self.effort["total"] += 1
-        blocker = re.match(r"not driven: (.+?) is in the way", result)
-        if blocker or d.get("short"):
-            self.effort["by " + (blocker[1] if blocker else d["short"]).lower()] += 1
         self.tally["refused"] += result.startswith("not driven")
         self.event("decision", see=d["see"], plan=d["plan"], did=entry["did"], result=result,
                    seconds=round(self.seconds[-1], 2) if self.seconds else None)
@@ -1171,8 +1161,6 @@ class Agent:
         async def finish():
             await move.done.wait()
             entry["result"] = self._outcome(move)
-            if move.ok and d.get("short"):
-                entry["result"] += f"; stopped before {d['short']}, which was in the way"
             close = {k: v for k, v in self.near.closest.items() if v > 400}
             if move.kind == "go" and close and "bumped" not in entry["result"] and not move.push:
                 entry["result"] += "; your bumper sensed, without touching: " + Near.words(close)
@@ -1227,17 +1215,12 @@ class Agent:
                 # Not if it hangs or stands on something: the floor says nothing about its distance then.
                 self.place.landmark(d["to"], pose[0] + dist * math.cos(angle_of(pose, bearing)),
                                     pose[1] + dist * math.sin(angle_of(pose, bearing)))
-            in_path = self._first_hit(pose, bearing, dist, {"approach": .3, "push": .12}.get(a, 0))
-            if a == "push" and in_path:
-                if in_path[0] < dist + CAMERA_AHEAD - .1:
-                    in_path = 0, in_path[1]             # it would climb on that instead
-                else:
-                    in_path = None
-            if in_path:
-                gap, thing = in_path                # from the middle of the rover
-                if gap < CLEAR + .15:
-                    self._record(d, f"not driven: {thing} is in the way there, you are too wide to pass. " + self._room(d, pose))
-                    return
+            # What the camera seems to show in the way does not stop it: that overruled two of three drives, and was often wrong.
+            # Only a push looks out for other things, as it goes on when the bumper is pressed.
+            in_path = self._first_hit(pose, bearing, dist, .12) if a == "push" else None
+            if in_path and in_path[0] < dist + CAMERA_AHEAD - .1:
+                self._record(d, f"not pushed: {in_path[1]} is in between")
+                return
             # A thing pointed at above the floor line is far or tall: head for it, then look again.
             far = min(dist, brain.MAX_LEG if a == "go" or dist < 4 else 1.5)
             # Camera sits ahead of the wheels, so the spot is that much farther from the centre.
@@ -1248,12 +1231,6 @@ class Agent:
                 # Stop with the robot's nose, not its centre, at the spot.
                 short = {"approach": .25, "push": -PUSH}.get(a, .17)
                 x, y = x - short * math.cos(angle), y - short * math.sin(angle)
-            if in_path:
-                # Use the open floor there is, and stop before the thing.
-                (sx, sy, _), room = self.odo.pose, in_path[0] - CLEAR
-                if room < math.dist((sx, sy), (x, y)):
-                    way = math.atan2(y - sy, x - sx)
-                    x, y, d["short"] = sx + room * math.cos(way), sy + room * math.sin(way), in_path[1]
             if a != "push" and self.place.in_the_way(self.odo.pose, (x, y)):
                 self._record(d, "not driven: that line goes straight back into what you just hit. Turn well away or pick a spot far to the side")
                 return
@@ -1265,7 +1242,7 @@ class Agent:
                 self.contacts.pushing = False
             # Next to something tall the camera loses it, so that it got there has to come from the wheels.
             # A bump just before the spot is the thing itself, or what it sits on.
-            if a == "approach" and d["to"] == brain.GOAL and dist < 4 and epoch == self.epoch and math.dist(self.odo.pose[:2], (x, y)) < (.15 if move.ok else .4) and not d.get("short"):
+            if a == "approach" and d["to"] == brain.GOAL and dist < 4 and epoch == self.epoch and math.dist(self.odo.pose[:2], (x, y)) < (.15 if move.ok else .4):
                 self.reached = {"name": d.get("name") or "it", "pose": self.odo.pose, "picture": self.view, "at": time.monotonic()}
         elif a in ("turn_left", "turn_right"):
             deg = d["degrees"] * (1 if a == "turn_left" else -1)
@@ -1317,22 +1294,6 @@ class Agent:
         x, y, _ = self.odo.pose
         return self.place.first_on_the_way((x, y), math.atan2(spot[1] - y, spot[0] - x), min(math.dist(spot, (x, y)), brain.MAX_LEG),
                                            spot if touch else None, around=touch)
-
-    def _room(self, d, pose):
-        """Which x at the same height in the picture leave room for the whole rover, in words."""
-        spans, aspect = [], self._aspect()
-        for x in range(100, 901, 25):
-            bearing, dist = self.lens.floor_point(x / 1000, d["y"] / 1000, aspect)
-            hit = self._first_hit(pose, bearing, dist)
-            if not hit or hit[0] > 1:
-                if spans and spans[-1][1] == x - 25:
-                    spans[-1][1] = x
-                else:
-                    spans.append([x, x])
-        spans = [s for s in spans if s[1] - s[0] >= 50]
-        if not spans:
-            return "Nothing ahead has room for you: turn"
-        return "Past the things you listed there is room for you at x " + " or ".join(f"{a} to {b}" for a, b in spans[:3]) + ", or turn"
 
     async def _other(self, d):
         a, m = d["act"], self.mrr

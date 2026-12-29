@@ -394,7 +394,8 @@ def situation(*, mission, name, history, chat, sensors, place, battery, extra=()
         # Told of a turn when it could drive, it only turns.
         ways = {k: f" (to your {k}: " + ("go there" if "go" in can else f"turn_{k}") + ")" for k in ("left", "right") if {"go", f"turn_{k}"} & set(can)}
         free = [w + ways.get(k, "") for k, w in (("left", "on the left"), ("middle", "in the middle"), ("right", "on the right")) if seen["open_floor"][k]]
-        out.append("Open floor to drive on: " + ", ".join(free) + "." if free else "There is no open floor ahead: turn or back up.")
+        if free:            # seeing none did not go with more bumps in real drives, so that is not passed on
+            out.append("Open floor to drive on: " + ", ".join(free) + ".")
     if seen and "goal_in_view" in seen:
         if seen["goal_in_view"]:
             out.append("What your mission needs IS in the picture, " + _side(seen["bbox_2d"], half) +
