@@ -858,12 +858,12 @@ def test_the_page_shows_what_the_camera_made_of_its_position(agent, monkeypatch)
 
 
 def test_a_person_can_choose_the_rover(agent, monkeypatch):
-    m, bat, sent = agent.mrr, {"battery": {"full": 2068}}, []
+    m, bat, sent, refuse = agent.mrr, {"battery": {"full": 2068}}, [], []
 
     async def call(event, payload, timeout=5):
         sent.append((event, payload))
-        if m.closed():
-            raise RuntimeError("Admins only")
+        if refuse:
+            raise RuntimeError(refuse[0])
         return {"success": True}
 
     async def emit(*_, **__):
@@ -880,21 +880,28 @@ def test_a_person_can_choose_the_rover(agent, monkeypatch):
     monkeypatch.setattr(type(m), "connected", True)
     m.session = {"role": "user", "mode": "open", "socketId": "me", "assignment": {"roverId": "Splat"}, "roster": [
         {"id": "Cozmo"}, {"id": "Splat", **bat, "turn": {"queue": [{"socketId": "me", "name": "Scoop"}]}},
-        {"id": "WALL-E", **bat, "turn": {"queue": [{"socketId": "x", "name": "caydu"}]}}, {"id": "Shut", **bat, "locked": True, "lockReason": "wheel off"}]}
+        {"id": "WALL-E", **bat, "turn": {"queue": [{"socketId": "x", "name": "caydu"}]}}, {"id": "Shut", **bat, "locked": True, "lockReason": "wheel off"},
+        {"id": "Eve", **bat, "locked": True, "lockReason": "private", "private": {"enabled": True, "open": False, "safety": {"speedLimitEnabled": True, "speedLimitMaxWheelSpeed": 150}}}]}
     m.rover = "Splat"
-    assert "not a Roomba" in choose("Cozmo") and "wheel off" in choose("Shut") and "no such" in choose("Nope")
+    assert "not a Roomba" in choose("Cozmo") and "no such" in choose("Nope")
     assert choose("Splat") is None and not sent                 # it has that one
     assert choose("WALL-E") is None and sent == [("session:requestControl", {"roverId": "WALL-E"})]
-    assert [r["people"] for r in agent.status()["rovers"]] == [[], [], ["caydu"], []]
+    assert [r["people"] for r in agent.status()["rovers"]] == [[], [], ["caydu"], [], []]
+    # The server has the last word on all of these: it knows who is an admin and who was given access.
+    notes = {r["id"]: r["note"] for r in agent.rovers()}
+    assert "wheel off" in notes["Shut"] and "private" in notes["Eve"] and not notes["WALL-E"]
+    assert choose("Shut") is None and choose("Eve") is None and sent[-1][1] == {"roverId": "Eve"}
     m.session["canLeaveRover"] = False
-    assert "docked and charging first" in choose("WALL-E") and len(sent) == 1
+    refuse.append("Dock and charge your current rover before switching.")
+    assert "Dock and charge" in choose("WALL-E") and "docked and charging first" in agent.rovers()[2]["note"]
     m.session["canLeaveRover"] = True
-    m.session["mode"] = "admin"
-    assert "for admins only" in choose("WALL-E") and len(sent) == 2      # the server has the last word
+    m.session["mode"], refuse[0] = "admin", "Admins only"
+    assert "for admins only" in choose("WALL-E")
     m.session["serverMode"] = "restricted"
     assert "restricted mode" in choose("WALL-E") and "own identity key" in m.closed()
-    m.session["role"] = "admin"
-    assert m.closed() == ""
+    m.session["role"], m.rover = "admin", "Eve"
+    agent.store.save({"speed": 400})
+    assert m.closed() == "" and agent._cruise() == 150
 
 
 def test_a_large_message_does_not_break_the_connection(tmp_path):

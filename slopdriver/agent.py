@@ -539,16 +539,19 @@ class Agent:
         await m.sio.emit("session:resync")
 
     def rovers(self):
-        """The rovers to choose from: who is on them, and why one can't be had."""
+        """The rovers to choose from: who is on them, and why one can't be had. note: what may stand in the way.
+
+        Who gets a locked or private one is up to the server: admins do, and people who were given access.
+        """
         m, s, out = self.mrr, self.mrr.session or {}, []
         for r in m.roster:
             rid, private = str(r.get("id")), r.get("private") or {}
-            no = ("not a Roomba, so it lacks the sensors to drive by" if not m.roomba(rid)
+            no = "" if m.roomba(rid) else "not a Roomba, so it lacks the sensors to drive by"
+            note = ("private and closed" if private.get("enabled") and not private.get("open")
                   else "locked" + (": " + str(r["lockReason"])[:80] if r.get("lockReason") else "") if r.get("locked")
-                  else "private" if private.get("enabled") and not private.get("open")
                   else f"MRR wants {m.info.get('name') or 'the rover it has'} docked and charging first" if s.get("canLeaveRover") is False else "")
             queue = [q for q in (r.get("turn") or {}).get("queue") or () if isinstance(q, dict) and q.get("socketId") != s.get("socketId")]
-            out.append({"id": rid, "name": r.get("name") or rid, "colour": r.get("color") or "", "about": str(r.get("description") or "")[:120], "no": no, "here": rid == m.rover,
+            out.append({"id": rid, "name": r.get("name") or rid, "colour": r.get("color") or "", "about": str(r.get("description") or "")[:120], "no": no, "note": note, "here": rid == m.rover,
                         "docked": (r.get("docking") or {}).get("phase") in ("charging", "docked"), "battery": (r.get("batteryState") or {}).get("percentDisplay"),
                         "people": [str(q.get("name") or "somebody")[:24] for q in queue]})
         return out
@@ -1195,8 +1198,10 @@ class Agent:
             await asyncio.sleep(.03)
 
     def _cruise(self):
-        limit = self.mrr.info.get("maxWheelSpeed")
-        return min(self.cfg["speed"], limit) if type(limit) in (int, float) and limit > 0 else self.cfg["speed"]
+        private = self.mrr.info.get("private") or {}
+        safety = private.get("safety") or {}
+        limits = [self.mrr.info.get("maxWheelSpeed"), safety.get("speedLimitMaxWheelSpeed") if private.get("enabled") and safety.get("speedLimitEnabled") and (self.mrr.session or {}).get("role") != "lockdown" else None]
+        return min([self.cfg["speed"]] + [v for v in limits if type(v) in (int, float) and v > 0])       # the server cuts off each wheel by itself, which bends the way
 
     def _outcome(self, m):
         x, y, h = self.odo.pose
